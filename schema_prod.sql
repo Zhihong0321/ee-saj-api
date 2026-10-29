@@ -55,5 +55,19 @@ create table if not exists saj_reading (
   primary key (device_sn, ts)
 );
 
+-- The portal's OWN daily kWh (SAJ month energy chart, PV_PRODUCTION series),
+-- mirrored one row per device-day. This is what the app serves as the daily
+-- total; the value derived from saj_reading is only a fallback. Tiny, and not
+-- pruned by retention, so it outlives the 5-min feed.
+create table if not exists saj_daily_portal (
+  device_sn  text not null,
+  day        date not null,
+  kwh        numeric,
+  fetched_at timestamptz not null default now(),
+  primary key (device_sn, day)
+);
+
+create index if not exists saj_daily_portal_day_idx on saj_daily_portal (day);
+
 create index if not exists saj_reading_ts_idx on saj_reading (ts);
 create index if not exists saj_map_customer_idx on saj_customer_device_map (customer_id);

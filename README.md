@@ -19,9 +19,12 @@ chart data for completed historical days, and upserts them into Postgres.
 | `POST` | `/fetch/plant/{plant_uid}?days=1` | **Main app call** — refresh the plant into prod, return chart-ready `series` + `daily` |
 | `POST` | `/fetch/device/{device_sn}?days=1` | Same for one inverter serial (adds `latest`) |
 | `POST` | `/sync/fast?customer=NAME` or `?plant=NAME` | **Fast sync** — resolve a name to its plants and sync just those |
+| `POST` | `/sync/customer/new?customer=NAME` | **Sync new customer** — link to plant/device & sync latest day data ONLY (days=1) |
 | `GET`  | `/fast` | **Fast-sync control page** — run it from the browser, no curl |
 | `GET`  | `/sync/fast/log?limit=5` | The last fast syncs this instance ran (in-memory debug log) |
 | `GET`  | `/plant/{plant_uid}/series?days=1` | Chart data straight from prod — no SAJ call, no token |
+| `GET`  | `/plant/{plant_uid}/generation?period=today` | Per-day kWh + total for `today` / `yesterday` / `last2` / `week` / `month` (month-to-date) — straight from prod |
+| `GET`  | `/customers/search?name=QUERY` | A typed name → candidate customers with their plant uids (exact name wins, else whole-word match; also searches plant titles) |
 | `GET`  | `/device/{device_sn}/series?days=1` | Same, one inverter |
 | `GET`  | `/device/{device_sn}/info` | Inverter model / rated kW / phase / firmware / image (DB-cached; self-populates once) |
 | `GET`  | `/device/{device_sn}/latest` | Newest stored reading — confirm a trigger landed |
@@ -33,6 +36,25 @@ one shot (capped by `MAX_DAYS`). `/fetch/*` require the `X-Trigger-Token` header
 
 **Response shape** (`/fetch/plant` and `/series`): `series` = `[{ts, ac_power_w}]`
 (ts is UTC — display +8h as Asia/Kuala_Lumpur), `daily` = `[{day, kwh}]`.
+
+### `daily` is the portal's own number
+
+`daily` is **not** computed from the 5-min feed. It is the SAJ portal's own
+per-day figure — the same kWh the SAJ app shows — mirrored per device-day into
+`saj_daily_portal` and served straight back out, so our dashboard and the SAJ app
+always agree.
+
+It comes from the portal's month energy chart (`getCommonChartData` with
+`commonChartType=3`, `chartDateType=3`), which returns one `PV_PRODUCTION` bar per
+day for a whole month in **one call**. Every sync refreshes the months it touched,
+so the current and previous month stay current on their own; older months are
+filled by `repair_history.py`.
+
+A device-day the portal has no bar for falls back to the value derived from the
+5-min feed — `max(today_kwh)`, the inverter's cumulative day counter. The fallback
+is per device-day, so one device missing from the portal never drops the rest of a
+plant's total. Because the mirror is keyed by device-day and never pruned, daily
+totals survive retention deleting the 5-min rows behind them.
 
 ### Trigger examples
 
@@ -226,6 +248,42 @@ was watching. Tunables: `FAST_SYNC_DEBUG=0` drops the debug lines to info-only,
 On the CLI, `--quiet` is the same as `FAST_SYNC_DEBUG=0` and `--json` prints only
 the summary.
 
+## Sync New Customer(s) (Latest Day Data ONLY)
+
+`sync_new_customer.py` links a new customer to their plants & devices and pulls **latest day data ONLY** (`days=1`). No historical backfill is performed.
+
+### Python API
+```python
+from sync_new_customer import sync_new_customer, sync_unmapped_customers
+
+# Sync one customer (by name or ID)
+result = sync_new_customer(customer="Ah Seng")
+# or: sync_new_customer(customer_id="C123")
+
+# Sync all unmapped customers in DB
+result = sync_unmapped_customers()
+```
+
+### HTTP Endpoint
+```bash
+# Sync one customer
+curl -X POST "https://<your-app>.up.railway.app/sync/customer/new?customer=Ah%20Seng" \
+     -H "X-Trigger-Token: $TRIGGER_TOKEN"
+
+# Sync all unmapped customers in DB
+curl -X POST "https://<your-app>.up.railway.app/sync/customer/new?all_unmapped=true" \
+     -H "X-Trigger-Token: $TRIGGER_TOKEN"
+```
+
+### CLI
+```bash
+# Sync one new customer by name
+python sync_new_customer.py --customer "Ah Seng"
+
+# Sync all unmapped customers in DB
+python sync_new_customer.py --all
+```
+
 ## Two operating modes
 
 **Daytime — sync per visit (on-demand).** When a customer opens the app, have the
@@ -251,6 +309,51 @@ Railway runs the start command on the schedule; the script sweeps the fleet
 (~1010 devices at ~1 req/s ≈ 20 min), logs progress, and exits. Tunables:
 `SAJ_REQ_INTERVAL` (throttle), `SYNC_DAYS` (days back, default 1), `SYNC_LIMIT`
 (cap for testing).
+
+## Repairing a window of history
+
+`repair_history.py` fixes a window in place and resyncs its daily totals. It
+exists because holding *rows* for a day is not the same as holding the day: the
+old daylight-cutoff trigger dropped every reading outside 06:00–18:00 MYT on
+write, so a damaged day still has rows and every skip-if-present path treated it
+as finished. A day now counts as done only when its stored copy is not truncated.
+
+```bash
+python repair_history.py --days 14                 # quick — run it now
+python repair_history.py --days 14 --daily-only    # quicker — numbers only
+python repair_history.py --days 60 --prune         # overnight, then trim to 60 days
+```
+
+Per device, over the last `--days` completed MYT days (today belongs to the
+normal sync, so it is never touched):
+
+1. re-pull every day whose stored copy is truncated — the upsert is keyed on
+   `(device_sn, ts)`, so it repairs in place and never duplicates. Complete days
+   cost nothing.
+2. refresh `saj_daily_portal` for the months the window touches, which is one
+   call per device-**month** — the cheap half, and the half that makes the daily
+   total match the SAJ app. `--daily-only` does just this.
+
+Work is spread over every active `/accounts` login, one worker each (the portal
+allows one session per account). Runtime scales with the expensive half: a
+day-chart call is ~0.36s, so ~1,120 devices × 14 days over 4 accounts is roughly
+half an hour, while `--daily-only` is a couple of minutes.
+
+**Idempotent, and that is the resume story** — a run killed halfway leaves
+repaired days repaired, and re-running picks up only what is still damaged. No
+progress table, no cursor.
+
+`--prune` is **destructive**: after repairing, it rolls every day up and deletes
+the 5-min rows below the window it just repaired, so what is kept is exactly what
+was repaired. It prints the row count and date range it will delete *before*
+starting the repair, and each day is guarded by its own rollup (never deleted
+without one). `saj_daily_portal` is never pruned, so daily totals outlive the
+5-min rows behind them. Use `--dry-run` to see the plan and write nothing.
+
+That prune is one-time. To hold the window there from then on, set `RETAIN_DAYS`
+(e.g. `60`) — it restates the retention policy in days instead of
+`BACKFILL_MONTHS`, and both the backfill floor and the nightly retention pass
+read it, so the two ends of the window cannot drift apart.
 
 ## Config (env vars)
 

@@ -328,6 +328,70 @@ class SajClient:
             })
         return rows
 
+    # ---- the portal's own per-day energy (what the SAJ app displays) ------
+    # chartDateType is the SPA's date enum (bundle: DAY 1, WEEK 2, MONTH 3,
+    # YEAR 4, SUM 5) and commonChartType picks the chart: 1 is the 5-min power
+    # curve read above, 3 is the energy bar chart. MONTH + energy gives one bar
+    # per day — the exact daily kWh the portal shows, for a whole month in one
+    # call. Each date type carries its own date param (MONTH wants chartMonth);
+    # sending chartDay as well silently drops the response back to DAY.
+    def energy_chart_month(self, device_sn: str, month: str) -> dict:
+        """The month's energy bar chart for one device (`month` = YYYY-MM)."""
+        return self.call("/api/v2/monitor/plant/chart/getCommonChartData", {
+            "chartDateType": 3,
+            "chartMonth": month,
+            "snType": 1,
+            "deviceSn": device_sn,
+            "commonChartType": 3,
+        })
+
+    def energy_chart_month_plant(self, plant_uid: str, month: str) -> dict:
+        """The month's energy bar chart for a whole PLANT (`month` = YYYY-MM).
+
+        Same chart, addressed by plantUid instead of deviceSn: SAJ returns the
+        plant's own daily total, already aggregated across its inverters. We
+        read that figure rather than adding our per-device rows up ourselves —
+        the plant total the app shows must be SAJ's number, not our arithmetic.
+        """
+        return self.call("/api/v2/monitor/plant/chart/getCommonChartData", {
+            "chartDateType": 3,
+            "chartMonth": month,
+            "plantUid": plant_uid,
+            "commonChartType": 3,
+        })
+
+    def daily_energy_month(self, device_sn: str, month: str) -> list[tuple[str, float]]:
+        """The portal's daily PV kWh for one device-month, as [(YYYY-MM-DD, kwh)]."""
+        return self.daily_energy_from_month_chart(
+            self.energy_chart_month(device_sn, month), month)
+
+    def daily_energy_month_plant(self, plant_uid: str, month: str) -> list[tuple[str, float]]:
+        """The portal's daily PV kWh for one plant-month, as [(YYYY-MM-DD, kwh)]."""
+        return self.daily_energy_from_month_chart(
+            self.energy_chart_month_plant(plant_uid, month), month)
+
+    @staticmethod
+    def daily_energy_from_month_chart(data: dict, month: str) -> list[tuple[str, float]]:
+        """Normalize an already-fetched month energy chart into (day, kwh) pairs.
+
+        ``xAxis.coordinateList`` holds the day-of-month labels and is SPARSE —
+        a device commissioned mid-month comes back as e.g. ['5','18','19',...],
+        with every series aligned to it index-for-index. So days are read off
+        that axis, never inferred from the position in ``dataList``.
+        """
+        days = (data.get("xAxis") or {}).get("coordinateList") or []
+        production = next((item.get("dataList") or []
+                           for item in (data.get("yAxis") or [])
+                           if item.get("legendKey") == "PV_PRODUCTION"), [])
+        out = []
+        for label, value in zip(days, production):
+            try:
+                day = f"{month}-{int(label):02d}"
+                out.append((day, float(value)))
+            except (TypeError, ValueError):
+                continue
+        return out
+
     def latest_reading(self, device_sn: str, device_type: int = 0) -> dict | None:
         """Most recent 5-min row today — for the 15-min client-facing snapshot."""
         env = self.raw_data_page(device_sn, datetime.date.today().isoformat(),

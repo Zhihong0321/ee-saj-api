@@ -20,6 +20,11 @@ Devices are claimed one at a time with FOR UPDATE SKIP LOCKED, so workers never
 collide and a worker that dies mid-device releases its claim after
 CLAIM_TTL_MIN and someone else picks it up.
 
+A plain Start also REPAIRS: a day is skipped only when the copy we hold is
+complete, so days truncated by the old daylight-cutoff trigger (everything
+outside 06:00-18:00 MYT dropped on write) are re-pulled and healed in place.
+`redo` stays the bigger hammer — re-pull every day whether or not it looks fine.
+
 Retention policy: we keep at most BACKFILL_MONTHS (default 4) months of
 history. The floor is recomputed from today on every Start, so it is a rolling
 window, and it is enforced as a clamp — an explicit `window_start` older than
@@ -50,6 +55,11 @@ from saj_api import SajClient
 # an identical wall on every device tested, including 3-year-old inverters. So
 # anything beyond ~8 months is unavailable regardless of this policy.)
 POLICY_MONTHS = int(os.environ.get("BACKFILL_MONTHS", "4"))
+# RETAIN_DAYS, when set, states the policy in days instead and wins. One knob
+# for both sides of the window: the backfill will not reach past the floor, and
+# retention prunes everything below it — so RETAIN_DAYS=60 means "keep exactly
+# the last 60 days" without the two ends being configured separately.
+RETAIN_DAYS = int(os.environ["RETAIN_DAYS"]) if os.environ.get("RETAIN_DAYS") else None
 USERS = [u.strip() for u in
          os.environ.get("BACKFILL_USERS", "operation02,operation03,operation04").split(",")
          if u.strip()]
@@ -205,8 +215,11 @@ def _months_ago(d: dt.date, months: int) -> dt.date:
 
 
 def policy_floor() -> dt.date:
-    """Oldest day we are allowed to capture, as of now."""
-    return _months_ago(_myt_today(), POLICY_MONTHS)
+    """Oldest day we are allowed to capture (and keep), as of now."""
+    today = _myt_today()
+    if RETAIN_DAYS:
+        return today - dt.timedelta(days=RETAIN_DAYS)
+    return _months_ago(today, POLICY_MONTHS)
 
 
 # ---- SAJ history -----------------------------------------------------------
@@ -215,15 +228,41 @@ def _history_day(client, sn: str, day: str) -> list:
     return fetcher._completed_day_rows(client, sn, day)
 
 
-def _existing_days(sn: str, start: dt.date, end: dt.date) -> set:
+# A day whose stored samples sit ENTIRELY inside 06:00-18:00 MYT is a day the
+# daylight-cutoff trigger truncated on write, not a day the inverter only ran
+# for. A healthy day reaches past 18:00 (SAJ writes into the evening and on
+# through the night), so this window is the damage fingerprint, and matching it
+# means the stored copy is incomplete and must be pulled again.
+_TRUNCATED = "lo >= time '06:00' and hi < time '18:00'"
+
+
+def _complete_days(sn: str, start: dt.date, end: dt.date) -> set:
+    """MYT days we already hold a COMPLETE copy of — the days worth skipping.
+
+    Holding *rows* for a day is not the same as holding the day. Re-pulling is
+    what repairs a truncated day, so a day only counts as done when its stored
+    copy is not truncated; everything else is treated as missing and re-fetched.
+    The upsert is keyed on (device_sn, ts), so the repair happens in place.
+
+    `end` is yesterday (see `_window_end`), so today — still accumulating, and
+    legitimately short — is never judged by this.
+    """
     rows = _rows(
-        "select distinct (ts at time zone 'Asia/Kuala_Lumpur')::date as d "
-        "from saj_reading where device_sn=$1 "
-        "and (ts at time zone 'Asia/Kuala_Lumpur')::date between $2::date and $3::date",
+        "select d from ("
+        "  select (ts at time zone 'Asia/Kuala_Lumpur')::date as d, "
+        "         min((ts at time zone 'Asia/Kuala_Lumpur')::time) as lo, "
+        "         max((ts at time zone 'Asia/Kuala_Lumpur')::time) as hi "
+        "  from saj_reading where device_sn=$1 "
+        "  and (ts at time zone 'Asia/Kuala_Lumpur')::date between $2::date and $3::date "
+        "  group by 1"
+        f") t where not ({_TRUNCATED})",
         [sn, start.isoformat(), end.isoformat()],
     )
-    return {r["d"] if isinstance(r["d"], dt.date) else
-            dt.date.fromisoformat(str(r["d"])) for r in rows}
+    # _as_date, not fromisoformat: the direct backend hands back real dates, but
+    # the HTTP proxy renders them as '2026-08-30T00:00:00.000Z'. Parsing only the
+    # first form would make every day look damaged on the proxy and re-pull the
+    # entire window.
+    return {_as_date(r["d"]) for r in rows}
 
 
 # ---- worker ---------------------------------------------------------------
@@ -278,9 +317,9 @@ def _worker(worker: str, user: str, password: str, win_start: dt.date, win_end: 
             have = set()
         else:
             try:
-                have = _existing_days(sn, day, win_end)
+                have = _complete_days(sn, day, win_end)
             except Exception as e:  # noqa: BLE001
-                print(f"[backfill:{worker}] {sn} existing-days failed: {e}", flush=True)
+                print(f"[backfill:{worker}] {sn} complete-days failed: {e}", flush=True)
                 have = set()
 
         while day <= win_end and not _stop.is_set():

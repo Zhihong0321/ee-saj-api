@@ -58,15 +58,25 @@ def _bounds() -> tuple[dt.date | None, dt.date | None]:
 
 
 def rollup_day(day: dt.date) -> int:
-    """Upsert one MYT day of per-device daily totals. Returns device-days written."""
+    """Upsert one MYT day of per-device curve stats. Returns device-days written.
+
+    Does NOT touch `kwh`. That column is SAJ's daily total, written by
+    `portal_daily` from SAJ's own figure. This function used to compute it as
+    max(today_kwh) over the 5-min feed, so every nightly pass silently replaced
+    SAJ's number with our arithmetic — and when the feed was truncated that
+    arithmetic ran 2-3% low. The daily total is fetched, never calculated.
+
+    New rows are inserted with kwh left NULL rather than a computed stand-in: a
+    missing total is visible and gets filled by the next SAJ sync, a fabricated
+    one is not.
+    """
     nxt = day + dt.timedelta(days=1)
     r = _db(
-        "insert into saj_daily_energy (device_sn, day, kwh, peak_w, samples, updated_at) "
-        "select device_sn, $1::date, max(coalesce(today_kwh,0)), "
-        "       max(coalesce(ac_power_w,0)), count(*), now() "
+        "insert into saj_daily_energy (device_sn, day, peak_w, samples, updated_at) "
+        "select device_sn, $1::date, max(coalesce(ac_power_w,0)), count(*), now() "
         "from saj_reading where ts >= $2::timestamptz and ts < $3::timestamptz "
         "group by device_sn "
-        "on conflict (device_sn, day) do update set kwh=excluded.kwh, "
+        "on conflict (device_sn, day) do update set "
         "peak_w=excluded.peak_w, samples=excluded.samples, updated_at=now()",
         [day.isoformat(), _DAY_START.format(d=day.isoformat()),
          _DAY_START.format(d=nxt.isoformat())],
@@ -99,14 +109,19 @@ def prune_day(day: dt.date) -> int:
     return r.get("rowcount") or 0
 
 
-def enforce(rollup_recent_days: int = 10, dry_run: bool = False) -> dict:
+def enforce(rollup_recent_days: int = 10, dry_run: bool = False,
+            floor: dt.date | None = None) -> dict:
     """Roll up, then prune everything older than the capture policy floor.
 
     Rolls up every day that is about to be pruned (all of them, not a sample),
     plus the last `rollup_recent_days` so the daily table stays current.
+
+    `floor` overrides the policy for one call — used by a repair run that wants
+    to keep exactly the window it just repaired, so the kept range and the
+    repaired range cannot drift apart.
     """
     ensure_schema()
-    floor = backfill.policy_floor()
+    floor = floor or backfill.policy_floor()
     lo, hi = _bounds()
     out = {"policy_floor": floor.isoformat(), "dry_run": dry_run,
            "days_rolled": 0, "device_days": 0, "days_pruned": 0,

@@ -48,6 +48,8 @@ import backfill
 import fast_sync
 import retention
 import accounts
+import portal_daily
+import sync_new_customer
 from backfill_page import PAGE as BACKFILL_PAGE
 from fast_sync_page import PAGE as FAST_SYNC_PAGE
 from accounts_page import PAGE as ACCOUNTS_PAGE
@@ -120,7 +122,8 @@ def health():
         "visit_fresh_seconds": VISIT_FRESH_SECONDS,
         "r2_image_mirror": r2.enabled(),
         "pages": {"fast_sync": "/fast", "backfill": "/backfill",
-                  "accounts": "/accounts", "agent": "/agent", "api_docs": "/docs"},
+                  "accounts": "/accounts", "agent": "/agent", "api_docs": "/docs",
+                  "sync_new_customer": "/sync/customer/new"},
         "time": dt.datetime.utcnow().isoformat() + "Z",
     }
 
@@ -274,6 +277,113 @@ def plant_series(plant_uid: str,
     return {"plant_uid": plant_uid, "days": days, "device_count": len(sns),
             "series": fetcher.series_for_sns(sns, days),
             "daily": fetcher.daily_for_sns(sns, days)}
+
+
+# ---- plant generation by named period (today/yesterday/last2/week/month) ---
+@app.get("/plant/{plant_uid}/generation")
+def plant_generation(
+    plant_uid: str,
+    period: str = Query("today", description="today | yesterday | last2 | week | month "
+                                              "(month = month-to-date)"),
+):
+    """Per-day kWh for a named period, straight from prod — no SAJ call.
+
+    One source: `saj_daily_energy`, the portal's own figure (see
+    `fetcher.daily_for_sns`). A device-day with no portal figure is absent
+    from `daily` and from the total — a visible gap, never a quietly wrong
+    number. Fill gaps by syncing that plant (e.g. /fetch/plant/{uid}?days=N)
+    and re-run this.
+    """
+    try:
+        start, end = fetcher.period_bounds(period)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    sns = fetcher.plant_sns(plant_uid)
+    daily = fetcher.daily_for_sns_between(sns, start, end)
+    return {
+        "plant_uid": plant_uid,
+        "period": period,
+        "period_start": start.isoformat(),
+        "period_end": end.isoformat(),
+        "device_count": len(sns),
+        "daily": daily,
+        "total_kwh": sum(d["kwh"] for d in daily if d["kwh"] is not None),
+    }
+
+
+# ---- catalog search: a name -> candidate customers + their plant ids -------
+@app.get("/customers/search")
+def customers_search(
+    name: str = Query(..., min_length=1, description="customer or plant name to find"),
+    limit: int = Query(20, ge=1, le=100, description="cap on customers returned"),
+    token: str | None = Query(None),
+    x_trigger_token: str | None = Header(None),
+):
+    """Resolve a typed name to customer/plant-id candidates, read-only.
+
+    Two passes over the catalog mirror: customer names first (exact normalized
+    name wins, else every query word must appear as a whole word — the same
+    rules /sync/fast resolves by), then plant names for queries that only exist
+    in the plant title, e.g. a site word or the installer from
+    "<customer> (<site>) - <installer>". Ambiguity is data here, not an error —
+    same-named customers come back as separate entries for the caller to pick
+    between. Every matched customer carries its FULL plant list, matched or not:
+    the caller wants the plant uids to sync.
+
+    Reads only our mirror tables (`customer`, `saj_plant`), so it costs no
+    SAJ calls; a plant synced seconds ago is visible immediately.
+    """
+    _check_auth(token or x_trigger_token)
+    sql = (
+        "select c.customer_id, c.name as customer_name, "
+        "       p.plant_uid, p.plant_name "
+        "from customer c left join saj_plant p on p.customer_id = c.customer_id "
+        "where c.name is not null and c.name <> '' "
+        "order by c.customer_id, p.plant_uid"
+    )
+    rows = pg.run(sql).get("rows") or []
+    customers: dict[str, dict] = {}
+    for r in rows:
+        c = customers.setdefault(str(r["customer_id"]),
+                                 {"name": r["customer_name"], "plants": []})
+        if r["plant_uid"]:
+            c["plants"].append({"plant_uid": str(r["plant_uid"]),
+                                "plant_name": r["plant_name"]})
+
+    matched_by: dict[str, str] = {}  # customer_id -> which pass answered
+    try:
+        hits = fast_sync.select_by_name(rows, "customer_name", name)
+    except fast_sync.TargetAmbiguous as e:
+        # _choice carries labels only; regroup by the candidates' normalized
+        # names to get the ids behind them.
+        want = {fast_sync.norm_name(cn) for cn in e.candidates}
+        hits = [r for r in rows
+                if fast_sync.norm_name(r["customer_name"]) in want]
+    except fast_sync.TargetNotFound:
+        hits = []
+    for r in hits:
+        matched_by[str(r["customer_id"])] = "by_customer_name"
+
+    # Pass 2: queries that only live in a plant title find their customer.
+    if not matched_by:
+        plant_rows = [r for r in rows if r["plant_uid"]]
+        try:
+            phits = fast_sync.select_by_name(plant_rows, "plant_name", name)
+        except fast_sync.TargetAmbiguous as e:
+            want = {fast_sync.norm_name(cn) for cn in e.candidates}
+            phits = [r for r in plant_rows
+                     if fast_sync.norm_name(r["plant_name"]) in want]
+        except fast_sync.TargetNotFound:
+            phits = []
+        for r in phits:
+            matched_by[str(r["customer_id"])] = "by_plant_name"
+
+    matched = [{"customer_id": cid, "customer_name": customers[cid]["name"],
+                "plants": customers[cid]["plants"],
+                "plant_count": len(customers[cid]["plants"]),
+                "matched_by": how}
+               for cid, how in matched_by.items()]
+    return {"query": name, "matched": matched[:limit], "total": len(matched)}
 
 
 @app.get("/device/{device_sn}/info")
@@ -471,6 +581,35 @@ def sync_fast(
         log.warn(f"unhandled {type(e).__name__}: {e}")
         raise HTTPException(500, {"error": type(e).__name__, "detail": str(e),
                                   "log": log.lines})
+
+
+@app.post("/sync/customer/new")
+def sync_customer_new(
+    customer: str | None = Query(None, description="customer name to sync"),
+    customer_id: str | None = Query(None, description="customer id to sync"),
+    all_unmapped: bool = Query(False, description="sync all unmapped customers in the DB"),
+    refresh_catalog: bool = Query(True, description="discover newly added plants from SAJ portal"),
+    force: bool = Query(True, description="bypass freshness gate"),
+    token: str | None = Query(None),
+    x_trigger_token: str | None = Header(None),
+):
+    """Sync new customer to their device(s) and pull latest day data ONLY (days=1)."""
+    _check_auth(token or x_trigger_token)
+    with _lock:
+        client = _get_client()
+        try:
+            if all_unmapped or (not customer and not customer_id):
+                return sync_new_customer.sync_unmapped_customers(
+                    client=client, refresh_catalog=refresh_catalog, force=force
+                )
+            return sync_new_customer.sync_new_customer(
+                customer=customer, customer_id=customer_id,
+                client=client, refresh_catalog=refresh_catalog, force=force
+            )
+        except Exception as e:
+            if isinstance(e, LookupError):
+                raise HTTPException(404, str(e))
+            raise HTTPException(500, str(e))
 
 
 @app.get("/fast", response_class=HTMLResponse)
@@ -718,6 +857,18 @@ def _remove_daylight_cutoff():
             print(f"[migrate] daylight-cutoff drop failed: {sql} -> {r}", flush=True)
         else:
             print(f"[migrate] daylight-cutoff: {sql}", flush=True)
+
+
+@app.on_event("startup")
+def _ensure_portal_daily_schema():
+    """Ensure saj_daily_energy exists — the one table holding the daily total.
+
+    SAJ's figure is written straight into it, so there is no separate mirror to
+    create and nothing to copy across. Idempotent."""
+    try:
+        portal_daily.ensure_schema()
+    except Exception as e:  # noqa: BLE001 — never block startup over a migration
+        print(f"[portal-daily] schema skipped: {e}", flush=True)
 
 
 @app.on_event("startup")

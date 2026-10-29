@@ -97,7 +97,14 @@ def _run_proxy(sql, params):
     )
     try:
         with urllib.request.urlopen(req, timeout=60) as r:
-            return json.load(r)
+            out = json.load(r)
+        # The proxy names it rowCount; the direct path (and every caller —
+        # retention's prune/rollup counts, the upserts) reads rowcount. Without
+        # this, a proxy-backed prune reports 0 rows deleted after deleting
+        # millions. Normalise here so both backends answer the same shape.
+        if isinstance(out, dict) and "rowcount" not in out and "rowCount" in out:
+            out["rowcount"] = out["rowCount"]
+        return out
     except urllib.error.HTTPError as e:
         return {"error": e.code, "detail": e.read().decode(errors="replace")}
     except Exception as e:  # noqa: BLE001

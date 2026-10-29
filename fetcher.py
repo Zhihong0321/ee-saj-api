@@ -15,6 +15,7 @@ import time
 
 import pg
 import r2
+import portal_daily
 
 # When we last pulled each device from SAJ (in-process; resets on redeploy).
 # Powers the per-visit freshness gate so rapid re-opens don't re-hit the portal.
@@ -97,6 +98,23 @@ def _completed_day_rows(client, device_sn: str, day: str) -> list[dict]:
         print(f"[history] {device_sn} {day} chart failed: {e}; falling back to raw",
               flush=True)
     return client.raw_data_day(device_sn, day)
+
+
+def _sync_portal_daily(client, device_sn: str, days: int) -> None:
+    """Mirror the portal's own daily kWh for the months this pull touched.
+
+    Still best-effort — the 5-min rows are already written by the time we get
+    here, so failing the whole fetch over this would throw away good work. But
+    there is no fallback behind it any more: `daily_for_sns` serves the mirror
+    alone, so a failure here means those days report NO total until the next
+    sync fills them. That is the intended trade — a visible gap, never a quietly
+    wrong number — which is why this logs loudly rather than shrugging.
+    """
+    try:
+        portal_daily.sync_device(client, device_sn, days)
+    except Exception as e:  # noqa: BLE001
+        print(f"[portal-daily] {device_sn} FAILED — daily totals for the last "
+              f"{days}d will be missing until the next sync: {e}", flush=True)
 
 
 def latest(device_sn: str):
@@ -183,6 +201,7 @@ def fetch_device(client, device_sn: str, days: int = 1,
                 _completed_day_rows(client, device_sn, day))
         total += _upsert_readings(device_sn, rows)
     _last_pull[device_sn] = time.time()
+    _sync_portal_daily(client, device_sn, days)
     # Opportunistically fill model info while we're already talking to SAJ.
     # Best-effort: model is secondary, so never let it fail the data fetch.
     try:
@@ -206,22 +225,37 @@ def fetch_plant(client, plant_uid: str, days: int = 1,
 
 
 # ---- historical backfill: skip-aware, for the wide (e.g. 31-day) window ----
-def _day_has_rows(device_sn: str, day: str) -> bool:
-    """True if `saj_reading` already holds any row for this device on this MYT day."""
+def _day_is_complete(device_sn: str, day: str) -> bool:
+    """True if the copy we hold of this device-day is complete enough to skip.
+
+    Holding rows is not the same as holding the day. The old daylight-cutoff
+    trigger dropped every reading outside 06:00-18:00 MYT on write, so a day
+    whose stored samples sit entirely inside that window is truncated, not
+    finished — treat it as missing so the re-pull repairs it in place.
+
+    Only ever asked about completed days; today is always re-pulled anyway.
+    """
     r = pg.run(
-        "select 1 from saj_reading where device_sn=$1 "
-        "and (ts at time zone 'Asia/Kuala_Lumpur')::date = $2::date limit 1",
+        "select min((ts at time zone 'Asia/Kuala_Lumpur')::time) as lo, "
+        "       max((ts at time zone 'Asia/Kuala_Lumpur')::time) as hi "
+        "from saj_reading where device_sn=$1 "
+        "and (ts at time zone 'Asia/Kuala_Lumpur')::date = $2::date",
         [device_sn, day],
     )
-    return bool(r.get("rows"))
+    rows = r.get("rows") or []
+    if not rows or rows[0]["hi"] is None:
+        return False
+    lo, hi = str(rows[0]["lo"]), str(rows[0]["hi"])
+    return not (lo >= "06:00" and hi < "18:00")
 
 
 def fetch_device_history(client, device_sn: str, days: int = 31,
                          force: bool = False) -> dict:
     """Backfill up to `days` of history for one device, cheaply.
 
-    Past days are immutable once stored, so any past MYT day that already has rows
-    is skipped — only genuinely missing history is pulled from SAJ. Today (i==0) is
+    A past MYT day is skipped only when the copy we hold of it is COMPLETE, so
+    missing history and history truncated by the old daylight cutoff are both
+    pulled from SAJ, while genuinely finished days cost nothing. Today (i==0) is
     always re-pulled since it's still accumulating. `force=True` re-pulls every day.
 
     Unlike `fetch_device`, this is meant for the wide monthly window the app calls
@@ -233,7 +267,7 @@ def fetch_device_history(client, device_sn: str, days: int = 31,
     today = _myt_today()
     for i in range(days):
         day = (today - dt.timedelta(days=i)).isoformat()
-        if i != 0 and not force and _day_has_rows(device_sn, day):
+        if i != 0 and not force and _day_is_complete(device_sn, day):
             skipped += 1
             continue
         rows = (client.raw_data_day(device_sn, day) if i == 0 else
@@ -241,6 +275,10 @@ def fetch_device_history(client, device_sn: str, days: int = 31,
         total += _upsert_readings(device_sn, rows)
         pulled += 1
     _last_pull[device_sn] = time.time()
+    # Unconditional, unlike the 5-min rows above: a past day is skipped once we
+    # hold its rows, but the portal keeps revising its own daily figure, so the
+    # mirror is refreshed across the whole window every time.
+    _sync_portal_daily(client, device_sn, days)
     # Opportunistically fill model info while we're already talking to SAJ.
     try:
         ensure_device_info(client, device_sn)
@@ -292,22 +330,69 @@ def series_for_sns(sns: list[str], days: int = 1) -> list[dict]:
     return r.get("rows", [])
 
 
+def period_bounds(period: str, today: dt.date | None = None) -> tuple[dt.date, dt.date]:
+    """Inclusive [start, end] MYT window for a named generation period.
+
+    `today` defaults to the current MYT calendar day. "month" is month-to-date
+    (1st .. today), the number a solar dashboard shows as "this month".
+    """
+    today = today or _myt_today()
+    if period == "today":
+        return today, today
+    if period == "yesterday":
+        d = today - dt.timedelta(days=1)
+        return d, d
+    if period == "last2":
+        return today - dt.timedelta(days=1), today
+    if period == "week":
+        return today - dt.timedelta(days=6), today
+    if period == "month":
+        return today.replace(day=1), today
+    raise ValueError(f"unknown period {period!r}")
+
+
+def daily_for_sns_between(sns: list[str], start: dt.date, end: dt.date) -> list[dict]:
+    """Per-day generation (kWh) in an explicit [start, end] MYT window, summed
+    across devices. [{day, kwh}]. See `daily_for_sns` for the ONE-source rule.
+
+    Uses `saj_daily_energy` only — never the 5-min feed — so a missing portal
+    figure is ABSENT from the result (a visible gap), never a quietly wrong total.
+    """
+    if not sns:
+        return []
+    ph = ",".join(f"${i + 3}" for i in range(len(sns)))
+    r = pg.run(
+        "select day, sum(kwh) as kwh from saj_daily_energy "
+        f"where device_sn in ({ph}) and day >= $1::date and day <= $2::date "
+        "and kwh is not null group by day order by day",
+        [start.isoformat(), end.isoformat(), *sns])
+    return r.get("rows", [])
+
+
 def daily_for_sns(sns: list[str], days: int = 1) -> list[dict]:
     """Per-day generation (kWh), summed across devices. [{day, kwh}].
 
-    Per device per day = max(today_kwh) (it's cumulative), then summed.
+    ONE source: `saj_daily_energy.kwh`, SAJ's own per-day figure. Our
+    total matches the SAJ app because it IS the SAJ app's number.
+
+    Deliberately no fallback to the total derived from the 5-min feed. That
+    derived value is only ever as complete as the feed behind it, and when the
+    feed was silently truncated it read 2-3% low — plausible enough that nobody
+    could tell it was wrong. Substituting it whenever the portal figure is
+    missing would reintroduce precisely that failure: a wrong number, served
+    silently, indistinguishable from a right one.
+
+    So a device-day with no portal figure is ABSENT from the result. A visible
+    gap gets reported and fixed; a quietly wrong total does not. The mirror is
+    written on every sync and never pruned, so a gap means it has genuinely not
+    been filled for that day yet — fill it with `repair_history.py`.
     """
     if not sns:
         return []
     ph = ",".join(f"${i + 2}" for i in range(len(sns)))
-    sql = (
-        "select day, sum(kwh) as kwh from ("
-        "  select r.device_sn, (r.ts at time zone 'Asia/Kuala_Lumpur')::date as day, "
-        "         max(coalesce(r.today_kwh,0)) as kwh from saj_reading r "
-        f"  where r.device_sn in ({ph}) "
-        "  and (r.ts at time zone 'Asia/Kuala_Lumpur')::date >= $1::date "
-        "  group by r.device_sn, 2"
-        ") t group by day order by day"
-    )
-    r = pg.run(sql, [_myt_since(days), *sns])
+    r = pg.run(
+        "select day, sum(kwh) as kwh from saj_daily_energy "
+        f"where device_sn in ({ph}) and day >= $1::date and kwh is not null "
+        "group by day order by day",
+        [_myt_since(days), *sns])
     return r.get("rows", [])
