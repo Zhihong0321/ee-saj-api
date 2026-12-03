@@ -25,7 +25,7 @@ complete, so days truncated by the old daylight-cutoff trigger (everything
 outside 06:00-18:00 MYT dropped on write) are re-pulled and healed in place.
 `redo` stays the bigger hammer — re-pull every day whether or not it looks fine.
 
-Retention policy: we keep at most BACKFILL_MONTHS (default 4) months of
+Retention policy: we keep at most BACKFILL_MONTHS (default 2) months of
 history. The floor is recomputed from today on every Start, so it is a rolling
 window, and it is enforced as a clamp — an explicit `window_start` older than
 the policy is pulled forward, never honoured.
@@ -33,7 +33,7 @@ the policy is pulled forward, never honoured.
 Env:
   BACKFILL_USERS          comma-separated SAJ accounts (default operation02,03,04)
   BACKFILL_PASS           password for those accounts (default SAJ_PASS)
-  BACKFILL_MONTHS         how many months of history to keep (default 4)
+  BACKFILL_MONTHS         how many months of history to keep (default 2)
   BACKFILL_REQ_INTERVAL   extra sleep between calls per worker (default 0.05s)
 """
 from __future__ import annotations
@@ -54,7 +54,7 @@ from saj_api import SajClient
 # (For reference, SAJ itself stops serving 5-min raw data before ~2025-12-01:
 # an identical wall on every device tested, including 3-year-old inverters. So
 # anything beyond ~8 months is unavailable regardless of this policy.)
-POLICY_MONTHS = int(os.environ.get("BACKFILL_MONTHS", "4"))
+POLICY_MONTHS = int(os.environ.get("BACKFILL_MONTHS", "2"))
 # RETAIN_DAYS, when set, states the policy in days instead and wins. One knob
 # for both sides of the window: the backfill will not reach past the floor, and
 # retention prunes everything below it — so RETAIN_DAYS=60 means "keep exactly
