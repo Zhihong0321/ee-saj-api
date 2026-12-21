@@ -167,7 +167,8 @@ the result, so a monitoring app reads two of our own tables and nothing else:
 
 **Daily report:** open `/monitor`. Up to yesterday, never today, it groups plants by
 days of data (30 or more, 7 to 29), then by best-day score and by how close their
-best moment came to the inverter's rating. The page explains both calculations. `GET /monitor/report` is the same as JSON. The totals
+best moment came to the inverter's rating. Explanations sit behind the
+[?] buttons. `GET /monitor/report` is the same as JSON. The totals
 are open; the plant lists, which hold customer names, need the trigger token.
 
 `POST /monitor/strings/backfill?days=30` reads back past string data for every

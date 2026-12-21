@@ -154,6 +154,13 @@ class DailyReportTests(unittest.TestCase):
                          (3.3, 0.95, 30))
         self.assertEqual({k for k, _ in monitor.SCORE_LABELS}, set(monitor.STATUSES))
 
+    def test_every_help_button_has_its_explanation(self):
+        import re
+        for key in set(re.findall(r'data-help="(\w+)"', PAGE)) | {"bars"}:
+            self.assertIn(f'<template id="h-{key}" data-title=', PAGE)
+        for status in monitor.health.STATUSES:
+            self.assertIn(f"{status}: [", PAGE)
+
     def test_no_saved_rows_yet_still_gives_a_report(self):
         with patch.object(monitor, "report", return_value={"plants": []}):
             self.assertEqual(monitor.daily_report()["groups"][0]["plants"], 0)
