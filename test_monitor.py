@@ -140,7 +140,9 @@ class DailyReportTests(unittest.TestCase):
             r = monitor.daily_report()
         self.assertEqual([(g["plants"], g["customers"], g["bands"]["90"]) for g in r["groups"]],
                          [(2, 1, 2), (2, 1, 2)])
-        self.assertEqual((r["under_7_days"], len(r["plants"])), (2, 4))
+        self.assertEqual((r["under_7_days"], len(r["plants"])), (2, 6))
+        self.assertEqual((r["new_plants"]["new"], r["new_plants"]["customers"]),
+                         ({"some": 1, "none": 1}, 2))
         for g in r["groups"]:
             self.assertEqual(sum(g["scores"].values()), g["plants"])
         self.assertEqual((r["period_start"], r["period_end"]), ("2026-11-21", "2026-12-20"))

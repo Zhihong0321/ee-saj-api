@@ -376,6 +376,9 @@ SCORE_LABELS = (
 )
 
 
+NEW_LABELS = (("some", "1 to 6 days of data"), ("none", "No generation data yet"))
+
+
 def rating_band(plant: dict) -> tuple[str, float | None]:
     """Which band a plant's best moment falls in. -> (band, % of inverter rating)"""
     rated, best = _num(plant.get("inverter_kw")), _num(plant.get("best_moment_kw"))
@@ -398,12 +401,19 @@ def daily_report() -> dict:
                     "scores": {k: 0 for k, _ in SCORE_LABELS},
                     "bands": {k: 0 for k, *_ in (*BANDS, NOT_RECORDED, NO_READINGS)}}
               for key, label, _ in GROUPS}
-    out, too_new = [], 0
+    new = {"key": "under_7", "label": "Fewer than 7 days of data", "plants": 0,
+           "customers": set(), "new": {k: 0 for k, _ in NEW_LABELS}}
+    out = []
     for p in plants:
         have = p.get("days_with_data") or 0
         key = next((k for k, _, floor in GROUPS if have >= floor), None)
         if key is None:
-            too_new += 1
+            stage = "some" if have else "none"
+            new["plants"] += 1
+            new["new"][stage] += 1
+            if p.get("customer_id"):
+                new["customers"].add(p["customer_id"])
+            out.append({**p, "group": "under_7", "new": stage, "inverter_pct": None})
             continue
         band, pct = rating_band(p)
         g = groups[key]
@@ -422,6 +432,8 @@ def daily_report() -> dict:
         "bands": [{"key": k, "label": label} for k, label, *_ in
                   (*BANDS, NOT_RECORDED, NO_READINGS)],
         "scores": [{"key": k, "label": label} for k, label in SCORE_LABELS],
-        "under_7_days": too_new,
+        "new": [{"key": k, "label": label} for k, label in NEW_LABELS],
+        "new_plants": {**new, "customers": len(new["customers"])},
+        "under_7_days": new["plants"],
         "plants": out,
     }

@@ -22,6 +22,9 @@ PAGE = """<!doctype html>
   .wrap{max-width:980px;margin:0 auto}
   h1{font-size:22px;margin:0 0 4px}
   h2{font-size:16px;margin:0 0 4px}
+  #date{margin:12px 0 16px;padding:14px 18px;border-radius:10px;background:var(--sel);
+        border-left:5px solid var(--accent)}
+  #day{display:block;font-size:36px;line-height:1.2;font-weight:750}
   .dim{color:var(--dim);font-size:13px}
   .card{background:var(--card);border:1px solid var(--line);border-radius:10px;
         padding:16px;margin-top:16px}
@@ -54,7 +57,8 @@ PAGE = """<!doctype html>
 <body>
 <div class="wrap">
   <h1>Daily solar report</h1>
-  <div class="dim" id="period">Loading&hellip;</div>
+  <div id="date"><div>Report date</div><strong id="day">Loading&hellip;</strong>
+    <div id="period"></div></div>
   <div id="msg" role="status"></div>
   <div id="report" hidden>
     <p id="intro"></p>
@@ -92,6 +96,16 @@ PAGE = """<!doctype html>
         5.44 &divide; 12 = 45%, so it is counted in &ldquo;Below 70%&rdquo;.</p>
       <div class="scroll"><table class="matrix" id="bands"></table></div>
     </div>
+
+    <div class="card">
+      <h2>3. Newer plants: not analysed yet</h2>
+      <p>These plants have <b>fewer than 7 days of data</b>. That is too little for a fair
+        best day or best moment, so they get no result yet. Each one moves into the tables
+        above by itself once it has 7 days.</p>
+      <p>A plant that stays under &ldquo;No generation data yet&rdquo; for more than a few
+        days may have an inverter that is not switched on or not connected to SAJ.</p>
+      <div class="scroll"><table class="matrix" id="new"></table></div>
+    </div>
   </div>
 
   <div class="card" id="listcard" hidden>
@@ -112,8 +126,8 @@ const esc = s => String(s ?? '').replace(/[&<>"]/g, c =>
   ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 const num = (v, d, unit) => v == null ? '-' : Number(v).toFixed(d) + (unit || '');
 const nf = n => (n ?? 0).toLocaleString();
-const date = s => s ? new Date(s + 'T00:00:00').toLocaleDateString('en-GB',
-  {day:'numeric', month:'short', year:'numeric'}) : '-';
+const date = (s, month) => s ? new Date(s + 'T00:00:00').toLocaleDateString('en-GB',
+  {day:'numeric', month: month || 'short', year:'numeric'}) : '-';
 // Same storage key as the other pages: one token for all of them.
 const KEY = 'saj_bf_token';
 let data = null, picked = null;
@@ -126,18 +140,20 @@ async function load(){
     const j = await r.json();
     if (!r.ok) throw new Error(j.detail || 'HTTP ' + r.status);
     data = j; render();
-  }catch(e){ $('period').textContent = ''; $('msg').textContent = 'Could not load the report: ' + e.message; }
+  }catch(e){ $('day').textContent = 'Not available'; $('msg').textContent = 'Could not load the report: ' + e.message; }
 }
 
 function render(){
-  $('period').textContent = date(data.period_start) + ' to ' + date(data.period_end) +
-    '. Today is never included.';
+  $('day').textContent = date(data.period_end, 'long');
+  $('period').textContent = 'Uses the 30 days from ' + date(data.period_start) + ' to ' +
+    date(data.period_end) + '. Today is never included.';
   $('intro').textContent = 'This report covers the last 30 finished days. Plants are split ' +
     'into two groups by how many days of data we hold for them in total: 30 days or more, and ' +
     '7 to 29 days. ' + nf(data.under_7_days) + ' newer plants have fewer than 7 days, so they ' +
-    'are not in the tables yet. Click any blue number to see the plants behind it.';
-  table('scores', data.scores);
-  table('bands', data.bands);
+    'are listed separately in section 3. Click any blue number to see the plants behind it.';
+  table('scores', data.scores, data.groups);
+  table('bands', data.bands, data.groups);
+  table('new', data.new, data.new_plants ? [data.new_plants] : []);
   $('report').hidden = false;
   document.querySelectorAll('button.n').forEach(b => {
     b.onclick = () => show(b);
@@ -146,9 +162,9 @@ function render(){
   });
 }
 
-// One table: a row per result, a column per group. `kind` is scores or bands.
-function table(kind, rows){
-  const gs = data.groups || [];
+// One table: a row per result, a column per group. `kind` is scores, bands or new.
+function table(kind, rows, gs){
+  gs = gs || [];
   let h = '<tr><th scope="col"></th>' + gs.map(g => '<th scope="col">' + esc(g.label) +
     '</th><th scope="col">Share</th>').join('') + '</tr>';
   h += '<tr class="total"><td>Total plants</td>' + gs.map(g => '<td><span class="big">' +
@@ -179,6 +195,10 @@ const COLS = {
           ['When', p => esc(p.best_moment_myt || '-')],
           ['System kWp', p => num(p.kwp, 2)],
           ['Best-day score', p => p.score == null ? '-' : num(p.score * 100, 0, '%')]],
+  new: [['Last day with generation', p => esc(date(p.last_generation_day))],
+        ['Best day kWh', p => num(p.best_day_kwh, 2)],
+        ['Inverter kW', p => num(p.inverter_kw, 1)],
+        ['System kWp', p => num(p.kwp, 2)]],
 };
 
 function show(btn){
@@ -187,11 +207,11 @@ function show(btn){
   const {g, t, k} = btn.dataset;
   picked = {g, t, k};
   const rows = (data.plants || []).filter(p =>
-    p.group === g && (t === 'bands' ? p.band : p.status) === k);
+    p.group === g && ({scores: p.status, bands: p.band, new: p.new})[t] === k);
   if (t === 'scores') rows.sort((x, y) => (x.score ?? 99) - (y.score ?? 99));
   const cols = COLS[t];
   const label = (list, key) => ((list || []).find(x => x.key === key) || {}).label || key;
-  $('listtitle').textContent = label(data[t], k) + ' (' + label(data.groups, g) +
+  $('listtitle').textContent = label(data[t], k) + ' (' + label([...data.groups, data.new_plants], g) +
     '): ' + btn.textContent;
   $('login').hidden = !data.names_locked;
   $('list').hidden = !!data.names_locked;
