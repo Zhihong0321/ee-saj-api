@@ -179,6 +179,7 @@ class RefreshTests(unittest.TestCase):
               patch.object(monitor, "refresh_sizes", return_value=1),
               patch.object(monitor, "compute", return_value=[("P1",)]),
               patch.object(monitor, "refresh_moments", side_effect=RuntimeError("slow")),
+              patch.object(monitor, "refresh_health", return_value=1),
               patch.object(monitor.pg, "upsert", return_value=1)):
             out = monitor.refresh()
         self.assertEqual((out["plants_scored"], len(out["errors"])), (1, 1))
@@ -196,6 +197,9 @@ class RefreshTests(unittest.TestCase):
             return {"rows": []}
         with patch.object(monitor.pg, "run", side_effect=run):
             self.assertEqual(monitor.refresh()["errors"], [])
+            monitor.daily_report()
+        self.assertTrue(any("saj_fleet_day" in s for s in seen))
+        with patch.object(monitor.pg, "run", side_effect=run):
             monitor.report()
         self.assertTrue(any("ac_power_w" in s for s in seen))
 
@@ -204,15 +208,16 @@ class RefreshTests(unittest.TestCase):
               patch.object(monitor, "refresh_sizes", side_effect=RuntimeError("no invoice table")),
               patch.object(monitor, "compute", return_value=[("P1",), ("P2",)]),
               patch.object(monitor, "refresh_moments", return_value=2),
+              patch.object(monitor, "refresh_health", side_effect=RuntimeError("no table")),
               patch.object(monitor.pg, "upsert", side_effect=lambda t, c, rows, *a: len(rows))):
             out = monitor.refresh()
         self.assertFalse(out["ok"])
-        self.assertEqual(out["plants_scored"], 2)
+        self.assertEqual((out["plants_scored"], len(out["errors"])), (2, 2))
 
     def test_database_down_is_reported_not_raised(self):
         with patch.object(monitor.pg, "run", return_value={"error": "x"}):
             out = monitor.refresh()
-        self.assertEqual(len(out["errors"]), 2)
+        self.assertEqual(len(out["errors"]), 3)  # sizes, scores, health
 
     def test_report_counts_everything_and_filters(self):
         rows = [{"status": s, "score": n, "plant_uid": str(n)}

@@ -43,7 +43,17 @@ PAGE = """<!doctype html>
   input{padding:9px 11px;border-radius:7px;border:1px solid var(--line);
         background:var(--bg);color:var(--fg);font-size:14px;width:260px;max-width:100%}
   .matrix th{white-space:normal}
-  p,ol{margin:8px 0;max-width:72ch} ol{padding-left:22px} li{margin:3px 0}
+  p,ol,ul{margin:8px 0;max-width:72ch} ol,ul{padding-left:22px} li{margin:3px 0}
+  h3{font-size:14px;margin:16px 0 4px}
+  .tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px}
+  .tile{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:12px}
+  .tile b{display:block;font-size:28px;line-height:1.2;font-variant-numeric:tabular-nums}
+  .wx{display:flex;gap:4px;align-items:flex-end;max-width:560px;margin:8px 0 12px}
+  .wx div{flex:1;text-align:center;font-size:11px;color:var(--dim)}
+  .wx i{display:block;background:var(--accent);border-radius:2px 2px 0 0;margin:2px 0}
+  #list td.note{white-space:normal;text-align:left;min-width:260px}
+  #list td:first-child{min-width:130px}
+  #list th.note{text-align:left}
   .eg{border-left:3px solid var(--accent);padding-left:10px}
   @media (max-width:600px){
     body{padding:16px 8px} .card{padding:12px}
@@ -63,8 +73,57 @@ PAGE = """<!doctype html>
   <div id="report" hidden>
     <p id="intro"></p>
 
+    <div class="tiles" id="tiles"></div>
+
     <div class="card">
-      <h2>1. Best day: is the plant generating enough?</h2>
+      <h2>1. System health: is something wrong with the equipment?</h2>
+      <p>This is the main check. It does not use a fixed target, because output depends on
+        the weather. It asks one question instead: <b>did this inverter fall behind while
+        the other plants did not?</b></p>
+      <h3>How a problem is found</h3>
+      <ol>
+        <li><b>Its own normal.</b> For each inverter we take its typical daily kWh over the
+          90 days before the last two weeks.</li>
+        <li><b>The weather that day.</b> Every day we look at all inverters together. If the
+          whole fleet made 60% of its normal, it was a cloudy day, and nobody is blamed
+          for it.</li>
+        <li><b>The comparison.</b> Each inverter's day is divided by the fleet's day. A
+          healthy inverter stays close to 100% of its own normal, rain or shine.</li>
+        <li><b>The signal.</b> A fault shows as a step down that stays down while the fleet
+          carries on.</li>
+      </ol>
+      <p class="eg"><b>Example:</b> an inverter normally makes 40 kWh a day. On a cloudy day
+        the fleet makes 60% of normal, so 24 kWh is expected from it. It makes 12 kWh. That
+        is 50% of its own normal after removing the weather. If it stays like that, it is
+        flagged.</p>
+      <h3>What each result means</h3>
+      <ul>
+        <li><b>Stopped:</b> no output for the last 3 days. The inverter is off or faulty,
+          or it lost its internet connection. The data cannot tell these apart.</li>
+        <li><b>Dropped:</b> 30% or more below its own normal on the days it ran, for the
+          last 14 days. Typical of a failed string, a fault or new shading.</li>
+        <li><b>Possible drop:</b> the same, but only for the last 7 days. It becomes
+          &ldquo;Dropped&rdquo; if it lasts, or clears by itself if it was local weather.</li>
+        <li><b>Intermittent:</b> no output on 2 or more of the last 7 days, normal on the
+          others. Typical of an inverter that trips or an unstable connection.</li>
+      </ul>
+      <p>Every inverter is checked on its own, so one failed inverter in a plant with
+        several is still found. It needs no system size, so plants without an invoice are
+        covered too.</p>
+      <p><b>How sure is it?</b> A flag is a reason to look, not proof. Weather differs
+        between towns, so in rainy weeks a few healthy plants can be flagged. Tested on
+        past data, about half of the &ldquo;Dropped&rdquo; flags were back to normal a week
+        or two later.</p>
+      <h3 id="wtitle">Fleet weather, last 14 days</h3>
+      <p class="dim">How much the whole fleet generated each day. 100% is a normal day.</p>
+      <div id="weather" class="wx"></div>
+      <div class="scroll"><table class="matrix" id="health"></table></div>
+    </div>
+
+    <div class="card">
+      <h2>2. Best day: was the system ever able to deliver?</h2>
+      <p>This is a check on the installation and the recorded size, not on day-to-day
+        health. It depends on the weather and on the invoice size being right.</p>
       <p>For each plant we look at every day in the period and pick its <b>best day</b>, the
         one with the most kWh. We use the best day, not the average, so rainy days do not
         count against the plant. If even its best day is low, the plant or its recorded
@@ -81,7 +140,9 @@ PAGE = """<!doctype html>
     </div>
 
     <div class="card">
-      <h2>2. Best moment: did the inverter reach its full rating?</h2>
+      <h2>3. Best moment: did the inverter reach its full rating?</h2>
+      <p>For reference only. This mostly shows how the system was designed (how large the
+        inverter is compared with the panels), so it is a weak sign of health.</p>
       <p>Inverters send a power reading about every 5 minutes. For each plant we pick its
         <b>best moment</b>, the highest reading in the whole period, which can fall on a
         different day from the best day.</p>
@@ -98,7 +159,7 @@ PAGE = """<!doctype html>
     </div>
 
     <div class="card">
-      <h2>3. Newer plants: not analysed yet</h2>
+      <h2>4. Newer plants: not analysed yet</h2>
       <p>These plants have <b>fewer than 7 days of data</b>. That is too little for a fair
         best day or best moment, so they get no result yet. Each one moves into the tables
         above by itself once it has 7 days.</p>
@@ -110,6 +171,9 @@ PAGE = """<!doctype html>
 
   <div class="card" id="listcard" hidden>
     <h2 id="listtitle" tabindex="-1"></h2>
+    <p class="dim" id="listhelp" hidden>Bars: each bar is one day, shown as % of the
+      inverter's own normal after removing the weather. Red is under 70%. A missing bar
+      is a day the fleet has no data for.</p>
     <form id="login" hidden>
       <label for="token">Customer names need the trigger token (the same one as Fast Sync).
         This browser remembers it.</label>
@@ -150,7 +214,17 @@ function render(){
   $('intro').textContent = 'This report covers the last 30 finished days. Plants are split ' +
     'into two groups by how many days of data we hold for them in total: 30 days or more, and ' +
     '7 to 29 days. ' + nf(data.under_7_days) + ' newer plants have fewer than 7 days, so they ' +
-    'are listed separately in section 3. Click any blue number to see the plants behind it.';
+    'are listed separately in section 4. Click any blue number to see the plants behind it.';
+  const total = k => (data.groups || []).reduce((n, g) => n + ((g.health || {})[k] || 0), 0);
+  $('tiles').innerHTML = [['STOPPED', 'Stopped'], ['DROPPED', 'Dropped'],
+    ['POSSIBLE_DROP', 'Possible drop'], ['INTERMITTENT', 'Intermittent']].map(t =>
+    '<div class="tile"><b>' + nf(total(t[0])) + '</b>' + t[1] + '</div>').join('');
+  $('weather').innerHTML = (data.weather || []).map(w =>
+    '<div>' + Math.round(w.weather * 100) + '%<i style="height:' +
+    Math.max(Math.min(w.weather, 1.4) * 50, 2) + 'px"></i>' + esc(w.day.slice(8)) +
+    '</div>').join('');
+  $('wtitle').hidden = $('weather').hidden = !(data.weather || []).length;
+  table('health', data.health, data.groups);
   table('scores', data.scores, data.groups);
   table('bands', data.bands, data.groups);
   table('new', data.new, data.new_plants ? [data.new_plants] : []);
@@ -162,7 +236,7 @@ function render(){
   });
 }
 
-// One table: a row per result, a column per group. `kind` is scores, bands or new.
+// One table: a row per result, a column per group. `kind` is health, scores, bands or new.
 function table(kind, rows, gs){
   gs = gs || [];
   let h = '<tr><th scope="col"></th>' + gs.map(g => '<th scope="col">' + esc(g.label) +
@@ -182,7 +256,23 @@ function table(kind, rows, gs){
   $(kind).innerHTML = h;
 }
 
+// Last 14 days as bars: each is one day, as % of the inverter's own normal after
+// removing the weather. Red is under 70%.
+const spark = t => !t ? '-' : '<svg viewBox="0 0 84 24" width="84" height="24" role="img" ' +
+  'aria-label="Last 14 days, percent of normal: ' + esc(t) + '">' + t.split(',').map((v, i) => {
+    if (v === '') return '';
+    const h = Math.max(Math.min(+v, 130) / 130 * 24, 1.5);
+    return '<rect x="' + i * 6 + '" y="' + (24 - h) + '" width="4.5" height="' + h +
+      '" fill="' + (+v < 70 ? 'var(--bad)' : 'var(--accent)') + '"/>';
+  }).join('') + '</svg>';
+
 const COLS = {
+  health: [['What we see', p => esc(p.health_note || '-'), 'note'],
+           ['Against normal', p => p.health_change_pct == null ? '-'
+             : (p.health_change_pct > 0 ? '+' : '') + num(p.health_change_pct, 0, '%')],
+           ['Last 14 days', p => spark(p.health_trend)],
+           ['Inverters', p => p.inverters == null ? '-' : nf(p.inverters)],
+           ['Last day with generation', p => esc(date(p.last_generation_day))]],
   scores: [['Score', p => p.score == null ? '-' : num(p.score * 100, 0, '%')],
            ['Sun peak hours', p => num(p.best_sunpeak, 2)],
            ['Best day', p => esc(date(p.best_day))],
@@ -207,20 +297,25 @@ function show(btn){
   const {g, t, k} = btn.dataset;
   picked = {g, t, k};
   const rows = (data.plants || []).filter(p =>
-    p.group === g && ({scores: p.status, bands: p.band, new: p.new})[t] === k);
+    p.group === g && ({health: p.health_status, scores: p.status, bands: p.band, new: p.new})[t] === k);
+  if (t === 'health') rows.sort((x, y) =>
+    (x.health_change_pct ?? 0) - (y.health_change_pct ?? 0));
   if (t === 'scores') rows.sort((x, y) => (x.score ?? 99) - (y.score ?? 99));
   const cols = COLS[t];
   const label = (list, key) => ((list || []).find(x => x.key === key) || {}).label || key;
   $('listtitle').textContent = label(data[t], k) + ' (' + label([...data.groups, data.new_plants], g) +
     '): ' + btn.textContent;
   $('login').hidden = !data.names_locked;
+  $('listhelp').hidden = t !== 'health' || !!data.names_locked;
   $('list').hidden = !!data.names_locked;
   $('list').innerHTML = '<tr><th scope="col">Customer</th>' +
-    cols.map(c => '<th scope="col">' + c[0] + '</th>').join('') +
+    cols.map(c => '<th scope="col"' + (c[2] ? ' class="' + c[2] + '"' : '') + '>' + c[0] +
+      '</th>').join('') +
     '<th scope="col">Days of data</th></tr>' +
     rows.map(p => '<tr><td>' + esc(p.customer_name || p.plant_name || p.plant_uid) +
       (p.customer_name ? '' : ' <span class="dim">(not linked)</span>') + '</td>' +
-      cols.map(c => '<td>' + c[1](p) + '</td>').join('') +
+      cols.map(c => '<td' + (c[2] ? ' class="' + c[2] + '"' : '') + '>' + c[1](p) +
+        '</td>').join('') +
       '<td>' + nf(p.days_with_data) + '</td></tr>').join('');
   $('listcard').hidden = false;
   $('listtitle').focus({preventScroll: true});

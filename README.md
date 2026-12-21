@@ -146,6 +146,11 @@ the result, so a monitoring app reads two of our own tables and nothing else:
 `saj_plant_size` (kWp, from the paid invoice's panel quantity x wattage) and
 `saj_plant_performance` (one row per plant).
 
+- **health** (`health.py`): each inverter against the fleet on the same day and its
+  own past 90 days, so weather cancels out and no system size is needed. `STOPPED`,
+  `DROPPED` (30% below its normal for 14 days), `POSSIBLE_DROP` (7 days),
+  `INTERMITTENT`. Saved per inverter in `saj_device_health`, per day in
+  `saj_fleet_day`, and rolled up to the plant with a plain-language note
 - sun peak hours = day's kWh / kWp; score = best day of the last 30 days / 3.3
 - `PROBLEM`: no data or 0 kWh for 3 days, counted back from the last day the fleet
   as a whole reported, so a sync outage does not flag everyone

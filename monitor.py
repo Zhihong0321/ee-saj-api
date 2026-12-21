@@ -26,6 +26,7 @@ import datetime as dt
 import threading
 from collections import defaultdict
 
+import health
 import pg
 
 STANDARD_SUNPEAK = 3.3
@@ -95,7 +96,21 @@ def ensure_schema() -> None:
                add column if not exists best_moment_kw numeric,
                add column if not exists best_moment_pct numeric,
                add column if not exists inverter_kw numeric,
-               add column if not exists reached_inverter_rating boolean""")
+               add column if not exists reached_inverter_rating boolean,
+               add column if not exists health_status text,
+               add column if not exists health_change_pct numeric,
+               add column if not exists health_since date,
+               add column if not exists health_note text,
+               add column if not exists health_trend text,
+               add column if not exists inverters integer,
+               add column if not exists inverters_flagged integer""")
+    _rows("""create table if not exists saj_device_health (
+               device_sn text primary key, plant_uid text, status text,
+               change_pct numeric, since date, zero_days integer, normal_kwh numeric,
+               base_days integer, last_generation_day date, trend text, as_of date,
+               updated_at timestamptz)""")
+    _rows("""create table if not exists saj_fleet_day (
+               day date primary key, weather numeric, updated_at timestamptz)""")
 
 
 # ---- system size ----------------------------------------------------------
@@ -297,12 +312,100 @@ def refresh_moments(rows: list[tuple]) -> int:
     return written
 
 
+# ---- health: against the fleet and its own past ---------------------------
+HEALTH_HISTORY_DAYS = health.CONFIRM_DAYS + health.BASE_DAYS
+_HEALTH_COLS = ["device_sn", "plant_uid", "status", "change_pct", "since", "zero_days",
+                "normal_kwh", "base_days", "last_generation_day", "trend", "as_of",
+                "updated_at"]
+_PLANT_HEALTH_COLS = ["plant_uid", "health_status", "health_change_pct", "health_since",
+                      "health_note", "health_trend", "inverters", "inverters_flagged"]
+
+
+def _short(day: dt.date) -> str:
+    return f"{day.day} {day:%b}"
+
+
+def health_note(r: dict, as_of: dt.date, total: int = 1, flagged: int = 1) -> str:
+    """One plain sentence: what was seen, and what usually causes it."""
+    status, since, change = r.get("status"), r.get("since"), r.get("change_pct")
+    drop = f"{abs(change):.0f}%" if change is not None else "well"
+    when = f" since {_short(since)}" if since else ""
+    if status == "STOPPED":
+        days = f" ({(as_of - since).days + 1} days)" if since else ""
+        text = (f"No output{when}{days}. The inverter is off or faulty, or it lost its "
+                "internet connection.")
+    elif status == "DROPPED":
+        text = (f"Running {drop} below its own normal{when}, while the rest of the fleet "
+                "did not drop. Typical of a failed string, a fault or new shading.")
+    elif status == "POSSIBLE_DROP":
+        text = (f"Running {drop} below its own normal over the last {health.RECENT_DAYS} "
+                "days. Not confirmed yet: local weather can do this for a few days.")
+    elif status == "INTERMITTENT":
+        text = (f"No output on {r.get('zero_days')} of the last {health.RECENT_DAYS} days, "
+                "normal on the others. Typical of an inverter that trips or an unstable "
+                "connection.")
+    elif status == "HEALTHY":
+        text = "No sign of a fault" + (
+            f": {change:+.0f}% against its own normal, inside the {health.DROP:.0%} limit."
+            if change is not None else ".")
+    elif status == "NO_HISTORY":
+        text = (f"Fewer than {health.MIN_BASE_DAYS} days of history, so its normal level "
+                "is not known yet.")
+    else:
+        text = f"No generation recorded in the last {HEALTH_HISTORY_DAYS} days."
+    if total > 1 and status in health.FLAGGED:
+        text = f"{flagged} of {total} inverters affected. Worst one: {text[0].lower()}{text[1:]}"
+    return text
+
+
+def refresh_health(now: str, as_of: dt.date) -> int:
+    """Judge every inverter, save it, and roll the worst one up to its plant."""
+    start = as_of - dt.timedelta(days=HEALTH_HISTORY_DAYS)
+    devices = _rows("select device_sn, plant_uid from saj_device")
+    daily: dict[str, dict[dt.date, float]] = {str(d["device_sn"]): {} for d in devices}
+    for r in _rows("select device_sn, day::text as day, kwh from saj_daily_energy "
+                   "where day >= $1::date and day <= $2::date", [str(start), str(as_of)]):
+        day = _day(r["day"])
+        if day:
+            daily.setdefault(str(r["device_sn"]), {})[day] = _num(r["kwh"])
+    weather, results = health.analyse(daily, as_of)
+
+    def text(day):
+        return str(day) if day else None
+
+    pg.upsert("saj_fleet_day", ["day", "weather", "updated_at"],
+              [(str(d), round(w, 4), now) for d, w in weather.items()],
+              "day", ["weather", "updated_at"])
+    plant_of = {str(d["device_sn"]): d.get("plant_uid") for d in devices}
+    pg.upsert("saj_device_health", _HEALTH_COLS,
+              [(sn, plant_of.get(sn), r["status"], r["change_pct"], text(r["since"]),
+                r["zero_days"], r["normal_kwh"], r["base_days"],
+                text(r["last_generation_day"]), r["trend"], str(as_of), now)
+               for sn, r in results.items()], "device_sn", _HEALTH_COLS[1:])
+
+    by_plant: dict[str, list[dict]] = defaultdict(list)
+    for sn, r in results.items():
+        if plant_of.get(sn):
+            by_plant[str(plant_of[sn])].append(r)
+    rank = {s: i for i, s in enumerate(health.STATUSES)}
+    rows = []
+    for uid, found in by_plant.items():
+        worst = min(found, key=lambda r: (rank[r["status"]], r["change_pct"] or 0))
+        flagged = sum(1 for r in found if r["status"] in health.FLAGGED)
+        rows.append((uid, worst["status"], worst["change_pct"], text(worst["since"]),
+                     health_note(worst, as_of, len(found), flagged), worst["trend"],
+                     len(found), flagged))
+    pg.upsert("saj_plant_performance", _PLANT_HEALTH_COLS, rows, "plant_uid",
+              _PLANT_HEALTH_COLS[1:])
+    return len(results)
+
+
 def refresh() -> dict:
     """Update sizes, then scores, then best moments. Never raises; a failed part is reported."""
     global last_refresh
     now = dt.datetime.now(dt.timezone.utc).isoformat()
     result = {"ok": True, "at": now, "sizes_written": 0, "plants_scored": 0,
-              "moments_written": 0, "errors": []}
+              "moments_written": 0, "inverters_checked": 0, "errors": []}
     rows: list[tuple] = []
     with _refresh_lock:
         try:
@@ -320,6 +423,12 @@ def refresh() -> dict:
             result["moments_written"] = refresh_moments(rows)
         except Exception as e:  # noqa: BLE001 — the score stands without it
             result["errors"].append(f"best moment: {type(e).__name__}: {e}"[:300])
+        try:
+            as_of = _day(dict(zip(_PERF_COLS, rows[0])).get("as_of")) if rows else None
+            result["inverters_checked"] = refresh_health(
+                now, as_of or _myt_today() - dt.timedelta(days=1))
+        except Exception as e:  # noqa: BLE001 — the other results stand without it
+            result["errors"].append(f"health: {type(e).__name__}: {e}"[:300])
     result["ok"] = not result["errors"]
     last_refresh = result
     print(f"[monitor] {result}", flush=True)
@@ -338,7 +447,9 @@ def report(status: str | None = None) -> dict:
                  "f.best_moment_kw::float8 as best_moment_kw, "
                  "f.best_moment_pct::float8 as best_moment_pct, "
                  "f.inverter_kw::float8 as inverter_kw, f.reached_inverter_rating, "
-                 "f.days_with_data, "
+                 "f.health_status, f.health_change_pct::float8 as health_change_pct, "
+                 "f.health_since::text as health_since, f.health_note, f.health_trend, "
+                 "f.inverters, f.inverters_flagged, f.days_with_data, "
                  "f.last_generation_day::text as last_generation_day, "
                  "f.as_of::text as as_of, f.note, f.updated_at::text as updated_at "
                  "from saj_plant_performance f left join saj_plant_size s "
@@ -369,13 +480,25 @@ NO_READINGS = ("no_readings", "No readings in the last 30 days")
 SCORE_LABELS = (
     ("OK", "Good: best day reached 95% of the standard or more"),
     ("LOW", "Low: best day was below 95% of the standard"),
-    ("PROBLEM", f"Problem: no data or 0 kWh for the last {PROBLEM_DAYS} days"),
+    ("PROBLEM", f"Not calculated: no output for the last {PROBLEM_DAYS} days (see section 1)"),
     ("NO_SYSTEM_SIZE", "Not calculated: system size (kWp) not known"),
     ("NOT_LINKED", "Not calculated: plant not linked to a customer, so no system size"),
     ("NOT_ENOUGH_DATA", f"Not calculated: {MIN_DAYS} days of data or fewer"),
 )
 
 
+HEALTH_LABELS = (
+    ("STOPPED", f"Stopped: no output for the last {health.STOPPED_DAYS} days"),
+    ("DROPPED", f"Dropped: {health.DROP:.0%} or more below its own normal for "
+                f"{health.CONFIRM_DAYS} days"),
+    ("POSSIBLE_DROP", f"Possible drop: {health.DROP:.0%} or more below normal for "
+                      f"{health.RECENT_DAYS} days, not confirmed yet"),
+    ("INTERMITTENT", f"Intermittent: no output on {health.GAP_DAYS} or more of the last "
+                     f"{health.RECENT_DAYS} days"),
+    ("HEALTHY", "Healthy: within its own normal range"),
+    ("NO_HISTORY", f"Not judged: under {health.MIN_BASE_DAYS} days of history"),
+    ("NO_DATA", f"Not judged: no generation in the last {HEALTH_HISTORY_DAYS} days"),
+)
 NEW_LABELS = (("some", "1 to 6 days of data"), ("none", "No generation data yet"))
 
 
@@ -399,6 +522,7 @@ def daily_report() -> dict:
     plants = report()["plants"]
     groups = {key: {"key": key, "label": label, "plants": 0, "customers": set(),
                     "scores": {k: 0 for k, _ in SCORE_LABELS},
+                    "health": {k: 0 for k, _ in HEALTH_LABELS},
                     "bands": {k: 0 for k, *_ in (*BANDS, NOT_RECORDED, NO_READINGS)}}
               for key, label, _ in GROUPS}
     new = {"key": "under_7", "label": "Fewer than 7 days of data", "plants": 0,
@@ -419,13 +543,25 @@ def daily_report() -> dict:
         g = groups[key]
         g["plants"] += 1
         g["bands"][band] += 1
+        seen = p.get("health_status") if p.get("health_status") in g["health"] else "NO_DATA"
+        g["health"][seen] += 1
         g["scores"][p.get("status")] = g["scores"].get(p.get("status"), 0) + 1
         if p.get("customer_id"):
             g["customers"].add(p["customer_id"])
-        out.append({**p, "group": key, "band": band, "inverter_pct": pct})
+        out.append({**p, "group": key, "band": band, "inverter_pct": pct,
+                    "health_status": seen})
     out.sort(key=lambda p: (p["inverter_pct"] is None, p["inverter_pct"] or 0))
     end = max((d for d in (_day(p.get("as_of")) for p in plants) if d), default=None)
+    try:  # how sunny each recent day was for the fleet; the report shows it
+        weather = _rows("select day::text as day, weather::float8 as weather "
+                        "from saj_fleet_day where day > $1::date and day <= $2::date "
+                        "order by day", [str(end - dt.timedelta(days=health.CONFIRM_DAYS)),
+                                         str(end)]) if end else []
+    except Exception:  # noqa: BLE001 — the report stands without the weather strip
+        weather = []
     return {
+        "weather": weather,
+        "health": [{"key": k, "label": label} for k, label in HEALTH_LABELS],
         "period_start": str(end - dt.timedelta(days=WINDOW_DAYS - 1)) if end else None,
         "period_end": str(end) if end else None,
         "groups": [{**g, "customers": len(g["customers"])} for g in groups.values()],
