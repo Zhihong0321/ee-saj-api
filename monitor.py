@@ -596,6 +596,93 @@ def report(status: str | None = None) -> dict:
             "counts": counts, "count": len(rows), "plants": rows}
 
 
+# ---- one plant in detail --------------------------------------------------
+def plant_detail(plant_uid: str) -> dict:
+    """Everything stored about one plant for the report window. No SAJ call.
+
+    The parts are read separately: one that fails is named in `missing` and the
+    rest are still returned.
+    """
+    out = {"plant_uid": plant_uid, "period_start": None, "period_end": None,
+           "daily": [], "inverters": [], "missing": []}
+    end = _myt_today() - dt.timedelta(days=1)
+    try:
+        for r in _rows("select as_of::text as as_of from saj_plant_performance "
+                       "where plant_uid = $1", [plant_uid]):
+            end = _day(r["as_of"]) or end
+    except Exception:  # noqa: BLE001 — yesterday is the right answer nearly always
+        out["missing"].append("report date")
+    days = [end - dt.timedelta(days=i) for i in range(WINDOW_DAYS - 1, -1, -1)]
+    span = [str(days[0]), str(end)]
+    out.update(period_start=span[0], period_end=span[1])
+
+    inverters: dict[str, dict] = {}
+    try:
+        for r in _rows(
+                "select d.device_sn, d.model, d.rated_power_kw::float8 as rated_kw, h.status, "
+                "h.change_pct::float8 as change_pct, h.since::text as since, h.zero_days, "
+                "h.trend, h.normal_kwh::float8 as normal_kwh, h.string_note, "
+                "h.last_generation_day::text as last_generation_day "
+                "from saj_device d left join saj_device_health h on h.device_sn = d.device_sn "
+                "where d.plant_uid = $1 order by d.device_sn", [plant_uid]):
+            r = {**r, "since": _day(r.get("since"))}
+            inverters[str(r["device_sn"])] = {
+                **r, "since": str(r["since"]) if r["since"] else None,
+                "note": health_note(r, end) if r.get("status") else None, "strings": []}
+    except Exception as e:  # noqa: BLE001
+        out["missing"].append("inverters")
+        print(f"[monitor] {plant_uid} inverters: {e}", flush=True)
+
+    made: dict[dt.date, float] = {}
+    try:
+        for r in _rows("select e.day::text as day, sum(e.kwh)::float8 as kwh "
+                       "from saj_daily_energy e join saj_device d on d.device_sn = e.device_sn "
+                       "where d.plant_uid = $1 and e.day >= $2::date and e.day <= $3::date "
+                       "and e.kwh is not null group by 1", [plant_uid, *span]):
+            made[_day(r["day"])] = float(r["kwh"] or 0)
+    except Exception as e:  # noqa: BLE001
+        out["missing"].append("daily kWh")
+        print(f"[monitor] {plant_uid} daily: {e}", flush=True)
+
+    # Expected = each inverter's normal day x how the whole fleet did that day.
+    # Only when every inverter has a normal, or the line would read too low.
+    weather: dict[dt.date, float] = {}
+    normals = [_num(i.get("normal_kwh")) for i in inverters.values()]
+    if normals and all(normals):
+        try:
+            for r in _rows("select day::text as day, weather::float8 as weather "
+                           "from saj_fleet_day where day >= $1::date and day <= $2::date", span):
+                weather[_day(r["day"])] = _num(r["weather"])
+        except Exception:  # noqa: BLE001
+            out["missing"].append("expected kWh")
+    out["daily"] = [{"day": str(d), "kwh": round(made[d], 2) if d in made else None,
+                     "expected": round(sum(normals) * weather[d], 2) if weather.get(d) else None}
+                    for d in days]
+
+    try:
+        power: dict[str, dict[str, dict[dt.date, float]]] = {}
+        for r in _rows("select s.device_sn, s.string_key, s.day::text as day, "
+                       "s.mean_w::float8 as w from saj_string_day s "
+                       "join saj_device d on d.device_sn = s.device_sn "
+                       "where d.plant_uid = $1 and s.day >= $2::date and s.day <= $3::date",
+                       [plant_uid, *span]):
+            power.setdefault(str(r["device_sn"]), {}).setdefault(
+                str(r["string_key"]), {})[_day(r["day"])] = _num(r["w"])
+        for sn, strings in power.items():
+            if sn not in inverters:
+                continue
+            total = {d: sum(s.get(d, 0) for s in strings.values()) for d in days}
+            inverters[sn]["strings"] = [
+                {"name": string_name(key), "share_pct": [
+                    round(by_day.get(d, 0) / total[d] * 100) if total[d] else None for d in days]}
+                for key, by_day in sorted(strings.items())]
+    except Exception as e:  # noqa: BLE001
+        out["missing"].append("strings")
+        print(f"[monitor] {plant_uid} strings: {e}", flush=True)
+    out["inverters"] = list(inverters.values())
+    return out
+
+
 # ---- daily report ---------------------------------------------------------
 GROUPS = (("30_plus", "30 days of data or more", 30), ("7_to_29", "7 to 29 days of data", 7))
 BANDS = (("full", "Reached full rating (100% or more)", 100),

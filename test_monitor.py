@@ -166,6 +166,50 @@ class DailyReportTests(unittest.TestCase):
             self.assertEqual(monitor.daily_report()["groups"][0]["plants"], 0)
 
 
+class PlantDetailTests(unittest.TestCase):
+    def rows(self, sql, params=None):
+        if "saj_plant_performance" in sql:
+            return [{"as_of": "2026-12-20"}]
+        if "saj_string_day" in sql:
+            return [{"device_sn": "A", "string_key": k, "day": "2026-12-20", "w": w}
+                    for k, w in (("Pow2", 100), ("Pow1", 300))]
+        if "saj_fleet_day" in sql:
+            return [{"day": "2026-12-20", "weather": 0.5}]
+        if "saj_daily_energy" in sql:
+            return [{"day": "2026-12-20", "kwh": 12.3}]
+        return [{"device_sn": "A", "model": "R6", "rated_kw": 8, "status": "DROPPED",
+                 "change_pct": -47.1, "since": "2026-12-02", "normal_kwh": 40}]
+
+    def test_daily_expected_and_string_shares(self):
+        with patch.object(monitor, "_rows", side_effect=self.rows):
+            d = monitor.plant_detail("P1")
+        self.assertEqual((len(d["daily"]), d["period_start"]), (30, "2026-11-21"))
+        self.assertEqual(d["daily"][-1], {"day": "2026-12-20", "kwh": 12.3, "expected": 20.0})
+        self.assertEqual(d["daily"][0], {"day": "2026-11-21", "kwh": None, "expected": None})
+        inverter, = d["inverters"]
+        self.assertIn("Running 47% below its own normal since 2 Dec", inverter["note"])
+        self.assertEqual([(s["name"], s["share_pct"][-1]) for s in inverter["strings"]],
+                         [("PV1", 75), ("PV2", 25)])
+        self.assertEqual(d["missing"], [])
+
+    def test_a_part_that_fails_is_named_and_the_rest_returned(self):
+        def rows(sql, params=None):
+            if "saj_string_day" in sql or "saj_fleet_day" in sql:
+                raise RuntimeError("no table")
+            return self.rows(sql)
+        with patch.object(monitor, "_rows", side_effect=rows):
+            d = monitor.plant_detail("P1")
+        self.assertEqual(d["missing"], ["expected kWh", "strings"])
+        self.assertEqual(d["daily"][-1]["kwh"], 12.3)
+        with patch.object(monitor, "_rows", side_effect=RuntimeError("db down")):
+            self.assertEqual(len(monitor.plant_detail("P1")["daily"]), 30)
+
+    def test_it_needs_the_token(self):
+        with patch.object(main, "TRIGGER_TOKEN", "right"):
+            with self.assertRaises(main.HTTPException):
+                main.monitor_plant("P1", token=None, x_trigger_token="wrong")
+
+
 class ReportAccessTests(unittest.TestCase):
     def test_totals_are_open_and_names_need_the_token(self):
         report = {"groups": [{"plants": 3}], "plants": [{"customer_name": "Ah Seng"}]}
@@ -208,6 +252,7 @@ class RefreshTests(unittest.TestCase):
         self.assertTrue(any("saj_fleet_day" in s for s in seen))
         with patch.object(monitor.pg, "run", side_effect=run):
             monitor.report()
+            monitor.plant_detail("P1")
         self.assertTrue(any("ac_power_w" in s for s in seen))
 
     def test_size_failure_still_scores_every_plant(self):

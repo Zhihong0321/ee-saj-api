@@ -175,6 +175,9 @@ are open; the plant lists, which hold customer names, need the trigger token.
 inverter in the background (spare SAJ accounts, skips days already held, resumes
 after a restart). `GET` the same path for progress; `.../stop` to stop.
 
+Search a customer on `/monitor` to see their 30 days: daily kWh against expected,
+inverters and strings. `GET /monitor/plant/{plant_uid}` is the same as JSON.
+
 `GET /monitor/plants[?status=LOW]` returns the saved rows, worst first.
 `POST /monitor/refresh` recalculates in the background; `last_refresh` in the
 first shows the outcome. Both need the trigger token.

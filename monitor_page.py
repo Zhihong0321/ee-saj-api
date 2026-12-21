@@ -59,6 +59,9 @@ PAGE = r"""<!doctype html>
   .s{font-size:15px}
   p{margin:0}
 
+  .find{display:flex;align-items:center;gap:12px;width:100%;min-height:50px;padding:8px 14px;margin-bottom:14px;
+        border:1px solid var(--dim);border-radius:8px;background:var(--bg);color:var(--dim);text-align:left}
+  .find svg{flex:none;width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:2.2;stroke-linecap:round}
   .seg{display:grid;grid-template-columns:repeat(3,1fr);background:var(--fill);border-radius:8px;
        padding:3px;margin-bottom:22px}
   .seg button{border:0;background:none;border-radius:6px;min-height:46px;font-size:14px;
@@ -96,14 +99,14 @@ PAGE = r"""<!doctype html>
   @media(min-width:820px){
     .cols{display:grid;grid-template-columns:minmax(0,7fr) minmax(0,5fr);gap:56px}
     nav .in{grid-template-columns:repeat(4,150px);padding-inline:16px}
-    .seg{max-width:460px}
+    .seg,.find{max-width:460px}
     .side{margin-top:0}
   }
 
   dialog{border:0;padding:0;background:var(--bg);color:var(--ink);max-width:none;max-height:none;margin:0;
          overscroll-behavior:contain}
   dialog::backdrop{background:rgba(8,18,30,.55)}
-  #list{width:100%;height:100vh;height:100dvh}
+  #list,#plant{width:100%;height:100vh;height:100dvh}
   #help{width:100%;max-height:86vh;margin-top:auto;border-radius:16px 16px 0 0;
         padding-bottom:env(safe-area-inset-bottom)}
   .bar{position:sticky;top:0;z-index:1;background:var(--bg);border-bottom:1px solid var(--line);
@@ -112,7 +115,7 @@ PAGE = r"""<!doctype html>
   .bar button.x{flex:none;border:0;background:none;min-width:64px;min-height:44px;font-weight:600;color:var(--link)}
   .pad{padding:14px 16px 32px}
   @media(min-width:700px){
-    #list{width:600px;margin-left:auto}
+    #list,#plant{width:600px;margin-left:auto}
     #help{width:600px;margin:auto;border-radius:12px}
   }
   @media(prefers-reduced-motion:no-preference){
@@ -133,7 +136,28 @@ PAGE = r"""<!doctype html>
             background:var(--ink);color:var(--bg);margin-top:10px;width:100%}
   .bad{color:var(--stopped);margin-top:8px}
   .plants{list-style:none;margin:6px 0 0;padding:0}
-  .plants li{padding:16px 0;border-bottom:1px solid var(--line)}
+  .plants li{position:relative;padding:16px 0;border-bottom:1px solid var(--line)}
+  .plants h3 button{border:0;background:none;padding:0;font-weight:600;text-align:left;color:var(--link);
+                    text-decoration:underline;text-underline-offset:3px;text-decoration-thickness:1px}
+  .plants h3 button::after{content:"";position:absolute;inset:0}
+  .tag{font-weight:600;color:var(--c,var(--dim))}
+
+  .verdict{font-size:26px;line-height:1.15;font-weight:700;color:var(--c,var(--ink));margin-bottom:6px}
+  .facts{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 20px;margin:20px 0 0}
+  .facts div{padding:10px 0;border-top:1px solid var(--line)}
+  .facts dt{font-size:14px;color:var(--dim)}
+  .facts dd{margin:0;font-weight:600;font-size:18px;line-height:1.3}
+  .facts dd small{display:block;font-size:14px;font-weight:400;color:var(--dim)}
+  #plant h3{margin-top:28px}
+  #chart{display:block;width:100%;height:170px;margin-top:10px;touch-action:pan-y;cursor:pointer}
+  #chart text,.axis{font-size:13px;fill:var(--dim);color:var(--dim)}
+  .axis{display:flex;justify-content:space-between}
+  #picked{min-height:24px;margin-top:6px;font-weight:600}
+  .inv{padding:14px 0;border-bottom:1px solid var(--line)}
+  .inv svg{display:block;width:100%;max-width:340px;height:44px;margin-top:12px}
+  .str{display:grid;grid-template-columns:3em minmax(0,1fr) 3.4em;gap:10px;align-items:center;margin-top:8px;font-size:15px}
+  .str svg{height:26px;max-width:none;margin:0}
+  .str b{text-align:right}
   .top{display:flex;gap:12px;justify-content:space-between;align-items:baseline}
   .top h3{overflow-wrap:anywhere}
   .top b{flex:none;font-size:20px}
@@ -155,6 +179,7 @@ PAGE = r"""<!doctype html>
 <main><div class="in">
   <p id="msg" class="bad" role="alert" hidden></p>
   <div id="view" hidden>
+    <button class="find" id="find"><svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="8.5" cy="8.5" r="6"/><path d="M13 13l5 5"/></svg>Search customer name</button>
     <div class="seg" id="groups" role="group" aria-label="Filter by days of data"></div>
 
     <section id="tab-health" role="tabpanel" aria-labelledby="t-health">
@@ -201,11 +226,16 @@ PAGE = r"""<!doctype html>
       <p class="bad" id="tokmsg" role="alert"></p>
     </form>
     <div id="found">
-      <input id="search" type="search" placeholder="Search customer" aria-label="Search customer" autocomplete="off">
+      <input id="search" type="search" placeholder="Customer or plant name" aria-label="Search by customer or plant name" autocomplete="off">
       <ul class="plants" id="plants"></ul>
       <button class="more" id="more" hidden>Show more</button>
     </div>
   </div>
+</dialog>
+
+<dialog id="plant" aria-labelledby="planttitle">
+  <div class="bar"><h2 id="planttitle"></h2><button class="x" data-close>Close</button></div>
+  <div class="pad" id="plantbody"></div>
 </dialog>
 
 <dialog id="help" aria-labelledby="helptitle">
@@ -262,6 +292,17 @@ PAGE = r"""<!doctype html>
   <p>Each bar is one of the last 14 days, shown as % of the inverter's own normal with the weather removed. The dashed line marks 100%.</p>
   <p>Red bars are under 70%. A missing bar is a day the fleet has no data for.</p>
   <p>For a plant with several inverters, the bars show the worst one.</p>
+</template>
+
+<template id="h-daily" data-title="Daily kWh against expected">
+  <p>Each bar is what the plant made that day. The line is what we expect: its own normal day, adjusted for how the whole fleet did that day.</p>
+  <p>Bars close to the line are healthy, even on a cloudy day. Bars that stay well under the line while the line stays up point to a problem at this plant.</p>
+  <p>The line is missing if an inverter has under 30 days of history. Tap a bar to see its numbers.</p>
+</template>
+<template id="h-strings" data-title="String shares">
+  <p>An inverter has several PV inputs, each fed by its own string of panels. Each row shows what share of the inverter's power came from that string, day by day.</p>
+  <p>Clouds dim all strings together, so the shares stay steady in any weather. A row that falls to zero is a string that stopped.</p>
+  <p>A row that was always at zero may be an input with nothing connected.</p>
 </template>
 
 <script>
@@ -401,31 +442,155 @@ const SORT = {health: p => p.health_change_pct ?? 0, scores: p => p.score ?? 99,
               bands: p => p.inverter_pct ?? 999, new: p => -(p.days_with_data || 0)};
 const named = p => String(p.customer_name || p.plant_name || p.plant_uid || '').trim();
 
+// Any words in any order; punctuation ignored. Names that start with it come first.
+const plain = s => String(s || '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+const hit = (p, words) => { const t = plain((p.customer_name || '') + ' ' + (p.plant_name || '')); return words.every(w => t.includes(w)); };
+function search(q){
+  const words = q.split(' ').filter(Boolean);
+  if (!words.length) return [];
+  const first = p => plain(named(p)).startsWith(q) ? 0 : 1;
+  return (data.plants || []).filter(p => hit(p, words))
+    .sort((a, b) => first(a) - first(b) || named(a).localeCompare(named(b)));
+}
+const status = p => p.group === 'under_7' ? ['Too new to judge', ''] : words('health', p.health_status);
+const colour = c => c ? ' style="--c:var(--' + c + ')"' : '';
+
 function matches(){
-  const {kind, key} = picked, q = $('search').value.trim().toLowerCase();
+  const {kind, key} = picked, q = plain($('search').value);
+  if (kind === 'find') return search(q);
   return (data.plants || []).filter(p => String(p[FIELD[kind]]) === key &&
       (kind === 'new' ? p.group === 'under_7'
         : p.group !== 'under_7' && (group === 'all' || p.group === group)) &&
-      (!q || (named(p) + ' ' + (p.plant_name || '')).toLowerCase().includes(q)))
+      (!q || hit(p, q.split(' '))))
     .sort((a, b) => kind === 'health' && key === 'STOPPED'    // newest stop first
       ? String(b.last_generation_day || '').localeCompare(String(a.last_generation_day || ''))
       : SORT[kind](a) - SORT[kind](b));
 }
 function fill(more){
   const locked = !!data.names_locked, {kind, key} = picked;
-  $('listtitle').textContent = words(kind, key)[0] + ': ' + nf(count(kind, key));
+  const finding = kind === 'find';
+  $('listtitle').textContent = finding ? 'Find a customer' : words(kind, key)[0] + ': ' + nf(count(kind, key));
   $('login').hidden = !locked; $('found').hidden = locked;
+  $('listhelp').hidden = finding;
   $('listhelp').dataset.help = kind === 'health' ? 'bars' : kind;
   if (locked) return;
-  const found = matches(), colour = words(kind, key)[2];
+  const found = matches(), tint = finding ? '' : words(kind, key)[2];
   shown = more ? shown + STEP : STEP;
+  const title = p => '<h3><button data-uid="' + esc(p.plant_uid) + '">' + esc(named(p)) + '</button></h3>';
+  if (finding){
+    $('plants').innerHTML = found.slice(0, shown).map(p => {
+      const s = status(p), alias = p.customer_name && p.plant_name && plain(p.customer_name) !== plain(p.plant_name);
+      return '<li>' + title(p) + '<p><span class="tag"' + colour(s[2]) + '>' + esc(s[0]) + '</span>' +
+        (p.kwp ? ', ' + num(p.kwp, 2) + ' kWp' : '') + '</p>' + (alias ? cap('Plant: ' + p.plant_name) : '') +
+        (p.customer_name ? '' : cap('Not linked to a customer')) + '</li>';
+    }).join('') || '<li class="dim">' + (plain($('search').value) ? 'No customer or plant matches that name. Try fewer letters.'
+      : 'Type part of a customer or plant name.') + '</li>';
+    $('more').hidden = found.length <= shown;
+    return;
+  }
   $('plants').innerHTML = found.slice(0, shown).map(p => {
     const [figure, line, extra] = ITEM[kind](p);
-    return '<li><div class="top"><h3>' + esc(named(p)) + '</h3>' + (figure ? '<b' + (colour ?
-      ' style="color:var(--' + colour + ')"' : '') + '>' + figure + '</b>' : '') + '</div><p>' + line +
+    return '<li><div class="top">' + title(p) + (figure ? '<b' + (tint ?
+      ' style="color:var(--' + tint + ')"' : '') + '>' + figure + '</b>' : '') + '</div><p>' + line +
       '</p>' + extra + (p.customer_name ? '' : cap('Not linked to a customer')) + '</li>';
   }).join('') || '<li>No customer matches that search.</li>';
   $('more').hidden = found.length <= shown;
+}
+
+// ---- one customer's data ----
+let detail = null;
+const label = (key, value, small) => '<div><dt>' + key + '</dt><dd>' + value +
+  (small ? '<small>' + small + '</small>' : '') + '</dd></div>';
+const q = (key, text) => '<button class="q" data-help="' + key + '" aria-label="' + text + '"></button>';
+
+function openPlant(uid){
+  const p = (data.plants || []).find(x => x.plant_uid === uid);
+  if (!p) return;
+  const s = status(p), change = p.health_change_pct;
+  $('planttitle').textContent = named(p);
+  $('plantbody').innerHTML =
+    '<p class="verdict"' + colour(s[2]) + '>' + esc(s[0]) + (change != null && p.health_status !== 'STOPPED' &&
+      p.group !== 'under_7' ? ' (' + (change > 0 ? '+' : '') + num(change, 0) + '%)' : '') + '</p>' +
+    '<p>' + esc(p.group === 'under_7' ? 'It has ' + nf(p.days_with_data) + ' days of data. Results start at 7 days.'
+      : p.health_note || 'No details saved yet.') + '</p>' +
+    (p.customer_name ? '' : cap('Not linked to a customer')) +
+    (p.customer_name && plain(p.plant_name) !== plain(p.customer_name) ? cap('Plant: ' + p.plant_name) : '') +
+    '<div class="head"><h3>Daily kWh, last 30 days</h3><span class="rest">' + q('daily', 'Explain daily kWh') + '</span></div>' +
+    '<div id="days"><p class="dim">Loading&hellip;</p></div>' +
+    '<dl class="facts">' +
+      label('System size', p.kwp ? num(p.kwp, 2) + ' kWp' : 'Not known', p.kwp && p.panel_qty
+        ? nf(p.panel_qty) + ' panels of ' + nf(p.panel_watt) + ' W' : esc(p.status === 'NOT_LINKED' ? 'no customer linked' : '')) +
+      label('Inverter', p.inverter_kw ? Number(p.inverter_kw) + ' kW' : 'Not recorded',
+        p.inverters ? nf(p.inverters) + (p.inverters === 1 ? ' unit' : ' units') : '') +
+      label('Best day', p.best_day ? num(p.best_day_kwh, 1) + ' kWh' : '-', p.best_day ? esc(date(p.best_day)) +
+        (p.score == null ? '' : ', ' + pct(p.score) + ' of standard') : '') +
+      label('Best moment', p.best_moment_kw ? num(p.best_moment_kw, 2) + ' kW' : '-', p.best_moment_kw
+        ? esc(date(p.best_moment_myt)) + (p.best_moment_kw && p.inverter_kw ? ', ' +
+          num(p.best_moment_kw / p.inverter_kw * 100, 0) + '% of rating' : '') : '') +
+      label('Last output', esc(date(p.last_generation_day)), '') +
+      label('Days of data', nf(p.days_with_data), '') + '</dl><div id="units"></div>';
+  show($('plant'));
+  loadPlant(uid);
+}
+
+async function loadPlant(uid){
+  detail = null;
+  try{
+    const r = await fetch('/monitor/plant/' + encodeURIComponent(uid), {headers: {'X-Trigger-Token': store(KEY)}});
+    const j = await r.json();
+    if (!r.ok) throw new Error(j.detail || 'HTTP ' + r.status);
+    detail = j; drawDays(); drawUnits();
+  }catch(e){
+    if ($('days')) $('days').innerHTML = '<p class="bad">The daily data could not be loaded. Close and open it again. (' + esc(e.message) + ')</p>';
+  }
+}
+
+function drawDays(on){
+  const d = detail.daily || [], have = d.filter(x => x.kwh != null);
+  if (!have.length){ $('days').innerHTML = '<p class="dim">No daily data in these 30 days.</p>'; return; }
+  const sum = have.reduce((n, x) => n + x.kwh, 0), top = Math.max(1, ...d.map(x => Math.max(x.kwh || 0, x.expected || 0)));
+  const both = d.filter(x => x.kwh != null && x.expected), exp = both.reduce((n, x) => n + x.expected, 0),
+        got = both.reduce((n, x) => n + x.kwh, 0), W = 600, H = 170, w = W / d.length, y = v => H - v / top * (H - 6);
+  let line = '', pen = false;
+  d.forEach((x, i) => { if (!x.expected){ pen = false; return; } line += (pen ? 'L' : 'M') + (i + .5) * w + ' ' + y(x.expected); pen = true; });
+  $('days').innerHTML = '<p>' + nf(Math.round(sum)) + ' kWh in total, ' + num(sum / have.length, 1) + ' a day' +
+      (exp ? '. That is ' + pct(got / exp) + ' of expected' : '') + '.</p>' +
+    '<svg id="chart" viewBox="0 0 ' + W + ' ' + H + '" preserveAspectRatio="none" role="img" aria-label="Daily kWh for 30 days: ' +
+      esc(d.map(x => date(x.day) + ' ' + (x.kwh == null ? 'no data' : x.kwh)).join(', ')) + '">' +
+    d.map((x, i) => x.kwh == null ? '' : '<rect x="' + (i * w + 2) + '" width="' + (w - 4) + '" y="' + Math.min(y(x.kwh), H - 1.5) +
+      '" height="' + Math.max(H - y(x.kwh), 1.5) + '" style="fill:var(--' + (x.expected && x.kwh < x.expected * .7 ? 'stopped' : 'gaps') +
+      ')' + (on != null && on !== i ? ';opacity:.45' : '') + '"/>').join('') +
+    '<path d="' + line + '" fill="none" style="stroke:var(--ink)" stroke-width="2.5" vector-effect="non-scaling-stroke"/></svg>' +
+    '<div class="axis"><span>' + esc(date(d[0].day)) + '</span><span>' + esc(date(d[Math.floor(d.length / 2)].day)) + '</span><span>' +
+      esc(date(d[d.length - 1].day)) + '</span></div><p id="picked" aria-live="polite">' + (on == null ? '<span class="cap">' +
+      (exp ? 'Line: expected. Red: under 70% of expected. ' : '') + 'Tap a bar for its numbers.</span>' :
+      esc(date(d[on].day)) + ': ' + (d[on].kwh == null ? 'no data' : num(d[on].kwh, 1) + ' kWh') +
+      (d[on].expected ? ', expected ' + num(d[on].expected, 1) : '')) + '</p>';
+  $('chart').addEventListener('click', e => {
+    const b = $('chart').getBoundingClientRect();
+    drawDays(Math.max(0, Math.min(d.length - 1, Math.floor((e.clientX - b.left) / b.width * d.length))));
+  });
+}
+
+function drawUnits(){
+  const units = detail.inverters || [];
+  const share = s => {
+    const v = s.share_pct, last = v.filter(x => x != null).pop();
+    return '<div class="str"><span>' + esc(s.name) + '</span><svg viewBox="0 0 ' + v.length * 10 + ' 26" preserveAspectRatio="none" role="img" aria-label="' +
+      esc(s.name) + ' share by day: ' + v.map(x => x == null ? 'none' : x + '%').join(', ') + '">' + v.map((x, i) => x == null ? '' :
+      '<rect x="' + i * 10 + '" width="8" y="' + (26 - Math.max(x / 100 * 26, 1)) + '" height="' + Math.max(x / 100 * 26, 1) +
+      '" style="fill:var(--string)"/>').join('') + '</svg><b>' + (last == null ? '-' : last + '%') + '</b></div>';
+  };
+  $('units').innerHTML = (units.length ? '<h3>' + (units.length === 1 ? 'Inverter' : 'Inverters') + '</h3>' : '') + units.map(u => {
+    const s = u.status ? words('health', u.status) : ['Not checked yet', ''];
+    return '<div class="inv"><div class="top"><b style="font-size:16px;overflow-wrap:anywhere;flex:1">' + esc(u.device_sn) + '</b><span class="tag"' +
+      colour(s[2]) + '>' + esc(s[0]) + '</span></div>' + cap([u.model, u.rated_kw ? Number(u.rated_kw) + ' kW' : '',
+      u.normal_kwh ? 'normal day ' + num(u.normal_kwh, 1) + ' kWh' : ''].filter(Boolean).join(', ') || 'No model recorded') +
+      (units.length > 1 && u.note && u.status !== 'HEALTHY' ? '<p>' + esc(u.note) + '</p>' : '') +
+      (units.length > 1 ? bars(u.trend) : '') +
+      ((u.strings || []).length > 1 ? '<div class="head" style="margin-top:10px"><span class="cap">Share of power by string, 30 days</span>' +
+        q('strings', 'Explain string shares') + '</div>' + u.strings.map(share).join('') : '') + '</div>';
+  }).join('') + ((detail.missing || []).length ? '<p class="bad">Could not be read just now: ' + esc(detail.missing.join(', ')) + '.</p>' : '');
 }
 
 // ---- dialogs: the phone's Back button closes the top one ----
@@ -435,7 +600,7 @@ function show(d){
   history.pushState({depth: open.length}, '');
 }
 addEventListener('popstate', () => { const d = open.pop(); if (d) d.close(); });
-['list', 'help'].forEach(id => {
+['list', 'plant', 'help'].forEach(id => {
   $(id).addEventListener('cancel', e => { e.preventDefault(); history.back(); });
   $(id).addEventListener('click', e => {
     if (e.target === $(id) || e.target.closest('[data-close]')) history.back();
@@ -450,6 +615,13 @@ document.addEventListener('click', e => {
     $('helptitle').textContent = t.dataset.title;
     $('helpbody').replaceChildren(t.content.cloneNode(true));
     show($('help'));
+  } else if (b.id === 'find'){
+    if (!data) return;
+    picked = {kind: 'find', key: ''};
+    $('search').value = ''; $('tokmsg').textContent = ''; fill(); show($('list'));
+    $(data.names_locked ? 'token' : 'search').focus();
+  } else if (b.dataset.uid){
+    openPlant(b.dataset.uid);
   } else if (b.dataset.tab){
     tab = b.dataset.tab; render(); $('t-' + tab).focus({preventScroll: true});
     const top = document.querySelector('header').offsetHeight;
@@ -475,6 +647,7 @@ $('login').addEventListener('submit', async e => {
   store(KEY, $('token').value.trim()); $('tokmsg').textContent = '';
   await load();
   if (data) fill();
+  if (data && !data.names_locked && picked.kind === 'find') $('search').focus();
   if (data && data.names_locked) $('tokmsg').textContent = 'That token is not correct. Check it and try again.';
 });
 

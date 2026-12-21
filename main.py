@@ -842,6 +842,14 @@ def monitor_report(token: str | None = Query(None),
     return {**out, "names_locked": locked, "plants": [] if locked else out["plants"]}
 
 
+@app.get("/monitor/plant/{plant_uid}")
+def monitor_plant(plant_uid: str, token: str | None = Query(None),
+                  x_trigger_token: str | None = Header(None)):
+    """One plant's stored data for the report's 30 days. No SAJ call."""
+    _check_auth(token or x_trigger_token)
+    return monitor.plant_detail(plant_uid)
+
+
 @app.post("/monitor/strings/backfill")
 def monitor_strings_backfill(
     days: int = Query(30, ge=1, le=60, description="how many past days to read back"),
