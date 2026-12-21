@@ -102,6 +102,9 @@ PAGE = """<!doctype html>
           or it lost its internet connection. The data cannot tell these apart.</li>
         <li><b>Dropped:</b> 30% or more below its own normal on the days it ran, for the
           last 14 days. Typical of a failed string, a fault or new shading.</li>
+        <li><b>String down:</b> one PV input (string) fell to half its usual share of the
+          inverter's power, or less, while the other inputs carried on. See
+          &ldquo;Looking inside the inverter&rdquo; below.</li>
         <li><b>Possible drop:</b> the same, but only for the last 7 days. It becomes
           &ldquo;Dropped&rdquo; if it lasts, or clears by itself if it was local weather.</li>
         <li><b>Intermittent:</b> no output on 2 or more of the last 7 days, normal on the
@@ -110,6 +113,20 @@ PAGE = """<!doctype html>
       <p>Every inverter is checked on its own, so one failed inverter in a plant with
         several is still found. It needs no system size, so plants without an invoice are
         covered too.</p>
+      <h3>Looking inside the inverter: strings</h3>
+      <p>An inverter has several PV inputs, each fed by its own string of panels. SAJ
+        reports each input's power separately, and we keep each input's daily figures.</p>
+      <ol>
+        <li><b>Share.</b> For each day we work out what share of the inverter's power came
+          from each input, for example 52% and 48%.</li>
+        <li><b>Why share.</b> Clouds dim every string on the roof together, so the shares
+          stay the same in any weather. They only move when one string changes.</li>
+        <li><b>The signal.</b> If an input that used to give 48% now gives 3%, that string
+          has failed: its panels, cable, connector or fuse.</li>
+      </ol>
+      <p>When a dropped inverter has string data, its line in the list says which input
+        fell and on which day. String data is collected from now on, and for flagged
+        inverters we also read back the last 30 days.</p>
       <p><b>How sure is it?</b> A flag is a reason to look, not proof. Weather differs
         between towns, so in rainy weeks a few healthy plants can be flagged. Tested on
         past data, about half of the &ldquo;Dropped&rdquo; flags were back to normal a week
@@ -217,7 +234,7 @@ function render(){
     'are listed separately in section 4. Click any blue number to see the plants behind it.';
   const total = k => (data.groups || []).reduce((n, g) => n + ((g.health || {})[k] || 0), 0);
   $('tiles').innerHTML = [['STOPPED', 'Stopped'], ['DROPPED', 'Dropped'],
-    ['POSSIBLE_DROP', 'Possible drop'], ['INTERMITTENT', 'Intermittent']].map(t =>
+    ['STRING_DOWN', 'String down'], ['POSSIBLE_DROP', 'Possible drop'], ['INTERMITTENT', 'Intermittent']].map(t =>
     '<div class="tile"><b>' + nf(total(t[0])) + '</b>' + t[1] + '</div>').join('');
   $('weather').innerHTML = (data.weather || []).map(w =>
     '<div>' + Math.round(w.weather * 100) + '%<i style="height:' +

@@ -32,9 +32,16 @@ GAP_DAYS = 2            # days with no output in the last week = intermittent
 MIN_RUN_DAYS = 3        # running days needed in a window to judge its level
 NO_OUTPUT = 0.05        # under this share of normal counts as no output
 
-STATUSES = ("STOPPED", "DROPPED", "POSSIBLE_DROP", "INTERMITTENT", "HEALTHY",
-            "NO_HISTORY", "NO_DATA")
-FLAGGED = STATUSES[:4]
+STATUSES = ("STOPPED", "DROPPED", "STRING_DOWN", "POSSIBLE_DROP", "INTERMITTENT",
+            "HEALTHY", "NO_HISTORY", "NO_DATA")
+FLAGGED = STATUSES[:5]
+
+# Strings: each PV input's share of its inverter's power. Weather hits every
+# string on the roof alike, so the share only moves when a string changes.
+STRING_RECENT_DAYS = 3
+STRING_MIN_DAYS = 5         # earlier days needed to know a string's usual share
+STRING_MIN_SHARE = 0.10     # smaller than this was never a real string
+STRING_FALL = 0.5           # share fell to half its usual or less
 
 
 def analyse(daily: dict[str, dict[dt.date, float]], as_of: dt.date) -> tuple[dict, dict]:
@@ -117,3 +124,36 @@ def analyse(daily: dict[str, dict[dt.date, float]], as_of: dt.date) -> tuple[dic
             r["since"] = last + dt.timedelta(days=1) if last else None
         out[sn] = r
     return weather, out
+
+
+def analyse_strings(strings: dict[str, dict[dt.date, float]], as_of: dt.date) -> dict | None:
+    """The string that fell furthest behind the others on one inverter, or None.
+
+    `strings` is input name -> day -> average W. "Usual" is the string's share on
+    its better days (90th percentile), so a fault that started weeks ago is still
+    measured against the time before it.
+    """
+    days = sorted({d for by_day in strings.values() for d in by_day if d <= as_of})
+    total = {d: sum((by_day.get(d) or 0) for by_day in strings.values()) for d in days}
+    days = [d for d in days if total[d] > 0]            # days the inverter ran
+    recent, earlier = days[-STRING_RECENT_DAYS:], days[:-STRING_RECENT_DAYS]
+    if len(strings) < 2 or len(recent) < 2 or len(earlier) < STRING_MIN_DAYS:
+        return None
+    worst = None
+    for key, by_day in strings.items():
+        share = {d: (by_day.get(d) or 0) / total[d] for d in days}
+        ranked = sorted(share[d] for d in earlier)
+        usual = ranked[min(int(len(ranked) * 0.9), len(ranked) - 1)]
+        now = median(share[d] for d in recent)
+        if usual < STRING_MIN_SHARE or now > usual * STRING_FALL:
+            continue
+        since = recent[0]
+        for d in reversed(days):
+            if share[d] > usual * STRING_FALL:
+                break
+            since = d
+        found = {"string": key, "usual_pct": round(usual * 100), "now_pct": round(now * 100),
+                 "since": since, "strings": len(strings)}
+        if worst is None or now / usual < worst["now_pct"] / max(worst["usual_pct"], 1):
+            worst = found
+    return worst

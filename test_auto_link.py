@@ -93,6 +93,7 @@ class NightlySweepTests(unittest.TestCase):
               patch.object(main.pg, "run", side_effect=query),
               patch.object(main.fetcher, "fetch_device", return_value={"rows_written": 7}),
               patch.object(main.monitor, "refresh", return_value={"ok": True}),
+              patch.object(main.monitor, "collect_strings", return_value={"ok": True}),
               patch.object(main.retention, "enforce", return_value={}),
               patch.object(main.time, "sleep")):
             main._sync_all_worker(3, None)

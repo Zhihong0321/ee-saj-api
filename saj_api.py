@@ -310,21 +310,23 @@ class SajClient:
         if not times or len(ac_power) != len(times) or len(energy) != len(times):
             return []
 
-        pv_series = [values for key, values in series.items()
-                     if key.startswith("Pow") and len(values) == len(times)]
+        pv_series = {key: values for key, values in series.items()
+                     if key.startswith("Pow") and len(values) == len(times)}
         rows = []
         for i, clock in enumerate(times):
-            pv_values = []
-            for values in pv_series:
+            strings = {}  # each PV input's own power, e.g. {"Pow1": 6.0, "Pow2": 4.0}
+            for key, values in pv_series.items():
                 try:
-                    pv_values.append(float(values[i]))
+                    strings[key] = float(values[i])
                 except (TypeError, ValueError, IndexError):
                     pass
+            pv_values = list(strings.values())
             rows.append({
                 "datetime": f"{day} {clock}",
                 "pac": ac_power[i],
                 "PVP": sum(pv_values) if pv_values else None,
                 "todayPVEnergy": energy[i],
+                "strings": strings,
             })
         return rows
 

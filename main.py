@@ -424,7 +424,7 @@ _sync_lock = threading.Lock()
 _sync_state = {
     "running": False, "started_at": None, "finished_at": None,
     "total": 0, "done": 0, "ok": 0, "err": 0, "rows": 0, "last_error": None,
-    "linking": None, "monitor": None,
+    "linking": None, "strings": None, "monitor": None,
 }
 
 
@@ -458,7 +458,9 @@ def _sync_all_worker(days: int, limit: int | None):
             time.sleep(interval + random.uniform(0, jitter))
         print(f"[sync-all] DONE ok={_sync_state['ok']} err={_sync_state['err']} "
               f"rows={_sync_state['rows']}", flush=True)
-        # Score every plant on the readings just pulled. Never raises.
+        # Past string data for inverters already flagged, then score every plant
+        # on what was just pulled. Neither raises.
+        _sync_state["strings"] = monitor.collect_strings(client, _lock)
         _sync_state["monitor"] = monitor.refresh()
         # Nightly housekeeping: roll the day up and drop 5-min rows that have
         # aged out of the capture policy, so the table stops growing forever.
@@ -503,7 +505,7 @@ def sync_all(
             return {"status": "already_running", **_sync_state}
         _sync_state.update(running=True, started_at=dt.datetime.utcnow().isoformat() + "Z",
                            finished_at=None, total=0, done=0, ok=0, err=0, rows=0,
-                           last_error=None, linking=None, monitor=None)
+                           last_error=None, linking=None, strings=None, monitor=None)
         threading.Thread(target=_sync_all_worker, args=(days, limit), daemon=True).start()
     return {"status": "started", **_sync_state}
 

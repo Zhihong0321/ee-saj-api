@@ -2,6 +2,7 @@ import datetime as dt
 import unittest
 from unittest.mock import patch
 
+import fetcher as monitor_fetcher
 import health
 import monitor
 
@@ -68,6 +69,59 @@ class AnalyseTests(unittest.TestCase):
         self.assertEqual(health.analyse({}, AS_OF), ({}, {}))
 
 
+def strings(dead_from=None, days=20, second=480.0):
+    """Two inputs, 520 W and 480 W on a normal day; weather varies day to day."""
+    out = {"Pow1": {}, "Pow2": {}}
+    for i in range(days):
+        d, sun = AS_OF - dt.timedelta(days=i), 0.4 + (i % 4) * 0.2
+        out["Pow1"][d] = 520.0 * sun
+        out["Pow2"][d] = (0.0 if dead_from is not None and i <= dead_from else second) * sun
+    return out
+
+
+class StringTests(unittest.TestCase):
+    def test_weather_alone_moves_no_share(self):
+        self.assertIsNone(health.analyse_strings(strings(), AS_OF))
+
+    def test_dead_string_is_named_with_its_date(self):
+        found = health.analyse_strings(strings(dead_from=9), AS_OF)
+        self.assertEqual((found["string"], found["usual_pct"], found["now_pct"]), ("Pow2", 48, 0))
+        self.assertEqual(found["since"], AS_OF - dt.timedelta(days=9))
+
+    def test_unused_input_and_thin_history_are_ignored(self):
+        self.assertIsNone(health.analyse_strings(strings(second=0.0), AS_OF))   # never used
+        self.assertIsNone(health.analyse_strings(strings(dead_from=1, days=6), AS_OF))
+        self.assertIsNone(health.analyse_strings({"Pow1": strings()["Pow1"]}, AS_OF))
+        self.assertIsNone(health.analyse_strings({}, AS_OF))
+        self.assertIsNone(health.analyse_strings({"Pow1": {AS_OF: None}, "Pow2": {}}, AS_OF))
+
+    def test_note_and_chart_rows(self):
+        note = monitor.string_note(health.analyse_strings(strings(dead_from=9), AS_OF))
+        self.assertIn("input PV2 fell from about 48% of this inverter's power to 0% on 11 Dec", note)
+        self.assertIsNone(monitor.string_note(None))
+        rows = [{"strings": {"Pow1": 6.0, "Pow2": "4"}}, {"strings": {"Pow1": 12.0, "Pow2": None}},
+                {"pac": 1}, None]
+        self.assertEqual(monitor_fetcher.string_day_stats(rows),
+                         {"Pow1": (12.0, 9.0, 2), "Pow2": (4.0, 4.0, 1)})
+
+    def test_saving_strings_never_raises(self):
+        with patch.object(monitor_fetcher.pg, "upsert", side_effect=RuntimeError("no table")):
+            self.assertEqual(monitor_fetcher.save_string_day("SN", "2026-12-20",
+                                                             [{"strings": {"Pow1": 1}}]), 0)
+
+    def test_collecting_history_survives_saj_errors(self):
+        class Client:
+            def generation_chart_day(self, sn, day):
+                raise RuntimeError("SAJ down")
+        with (patch.object(monitor, "ensure_schema"),
+              patch.object(monitor, "_rows", side_effect=lambda sql, p=None:
+                           [{"device_sn": "A"}] if "saj_device_health" in sql else [])):
+            out = monitor.collect_strings(Client(), days=3, sleep=lambda s: None)
+        self.assertEqual((out["ok"], out["inverters"], out["days_fetched"]), (True, 1, 0))
+        with patch.object(monitor, "ensure_schema", side_effect=RuntimeError("db")):
+            self.assertFalse(monitor.collect_strings(Client())["ok"])
+
+
 class RollUpTests(unittest.TestCase):
     def test_notes_say_what_was_seen(self):
         note = monitor.health_note
@@ -97,6 +151,25 @@ class RollUpTests(unittest.TestCase):
         self.assertEqual((plant["health_status"], plant["inverters"], plant["inverters_flagged"]),
                          ("STOPPED", 2, 1))
         self.assertIn("1 of 2 inverters affected", plant["health_note"])
+
+    def test_string_evidence_flags_an_otherwise_healthy_inverter(self):
+        daily = [{"device_sn": "A", "day": str(d), "kwh": k} for d, k in inverter().items()]
+        found = [{"device_sn": "A", "string_key": key, "day": str(d), "mean_w": w}
+                 for key, by_day in strings(dead_from=9).items() for d, w in by_day.items()]
+        saved = {}
+
+        def rows(sql, p=None):
+            if "from saj_device" in sql:
+                return [{"device_sn": "A", "plant_uid": "P1"}]
+            return found if "saj_string_day" in sql else daily
+        with (patch.object(monitor, "_rows", side_effect=rows),
+              patch.object(monitor.pg, "upsert",
+                           side_effect=lambda t, c, r, *a: saved.setdefault(t, [dict(zip(c, x)) for x in r]))):
+            monitor.refresh_health("now", AS_OF)
+        plant, = saved["saj_plant_performance"]
+        self.assertEqual(plant["health_status"], "STRING_DOWN")
+        self.assertTrue(plant["health_note"].startswith("Input PV2 fell from about 48%"))
+        self.assertEqual(saved["saj_device_health"][0]["string_days"], 20)
 
 
 if __name__ == "__main__":

@@ -84,6 +84,36 @@ def _upsert_readings(sn: str, rows: list[dict], batch: int = 200) -> int:
     return written
 
 
+def string_day_stats(rows: list[dict]) -> dict[str, tuple[float, float, int]]:
+    """Per PV input: (highest W, average W, samples) over one day's chart rows."""
+    seen: dict[str, list[float]] = {}
+    for r in rows or []:
+        strings = r.get("strings") if isinstance(r, dict) else None
+        if isinstance(strings, dict):
+            for key, value in strings.items():
+                v = _f(value)
+                if v is not None:
+                    seen.setdefault(str(key), []).append(v)
+    return {k: (max(v), sum(v) / len(v), len(v)) for k, v in seen.items() if v}
+
+
+def save_string_day(device_sn: str, day: str, rows: list[dict]) -> int:
+    """Keep each PV input's day in `saj_string_day`. Best-effort: the readings
+    matter more, so a failure here is logged and never raised."""
+    try:
+        stats = string_day_stats(rows)
+        return pg.upsert(
+            "saj_string_day",
+            ["device_sn", "day", "string_key", "peak_w", "mean_w", "samples", "updated_at"],
+            [(device_sn, day, key, round(peak, 1), round(mean, 2), n,
+              dt.datetime.now(dt.timezone.utc).isoformat())
+             for key, (peak, mean, n) in stats.items()],
+            "device_sn,day,string_key", ["peak_w", "mean_w", "samples", "updated_at"])
+    except Exception as e:  # noqa: BLE001
+        print(f"[strings] {device_sn} {day} not saved: {e}", flush=True)
+        return 0
+
+
 def _completed_day_rows(client, device_sn: str, day: str) -> list[dict]:
     """Fetch a completed MYT day compactly, with a raw-data safety fallback."""
     if HISTORY_SOURCE == "raw":
@@ -91,6 +121,7 @@ def _completed_day_rows(client, device_sn: str, day: str) -> list[dict]:
     try:
         rows = client.generation_chart_day(device_sn, day)
         if rows:
+            save_string_day(device_sn, day, rows)
             return rows
         print(f"[history] {device_sn} {day} empty chart; falling back to raw",
               flush=True)

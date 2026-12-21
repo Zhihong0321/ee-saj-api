@@ -116,6 +116,7 @@ class SajClientOptimizationTests(unittest.TestCase):
             "pac": "10",
             "PVP": 10.0,
             "todayPVEnergy": "0.1",
+            "strings": {"Pow1": 6.0, "Pow2": 4.0},
         })
         self.assertEqual(rows[-1]["PVP"], 20.0)
 

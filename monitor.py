@@ -109,6 +109,13 @@ def ensure_schema() -> None:
                change_pct numeric, since date, zero_days integer, normal_kwh numeric,
                base_days integer, last_generation_day date, trend text, as_of date,
                updated_at timestamptz)""")
+    _rows("""create table if not exists saj_string_day (
+               device_sn text not null, day date not null, string_key text not null,
+               peak_w numeric, mean_w numeric, samples integer, updated_at timestamptz,
+               primary key (device_sn, day, string_key))""")
+    _rows("""alter table saj_device_health
+               add column if not exists string_note text,
+               add column if not exists string_days integer""")
     _rows("""create table if not exists saj_fleet_day (
                day date primary key, weather numeric, updated_at timestamptz)""")
 
@@ -316,7 +323,7 @@ def refresh_moments(rows: list[tuple]) -> int:
 HEALTH_HISTORY_DAYS = health.CONFIRM_DAYS + health.BASE_DAYS
 _HEALTH_COLS = ["device_sn", "plant_uid", "status", "change_pct", "since", "zero_days",
                 "normal_kwh", "base_days", "last_generation_day", "trend", "as_of",
-                "updated_at"]
+                "updated_at", "string_note", "string_days"]
 _PLANT_HEALTH_COLS = ["plant_uid", "health_status", "health_change_pct", "health_since",
                       "health_note", "health_trend", "inverters", "inverters_flagged"]
 
@@ -325,9 +332,46 @@ def _short(day: dt.date) -> str:
     return f"{day.day} {day:%b}"
 
 
+def string_name(key) -> str:
+    """SAJ calls a PV input "Pow2"; people call it PV2."""
+    key = str(key)
+    return "PV" + key[3:] if key.startswith("Pow") and key[3:].isdigit() else key
+
+
+def string_note(found: dict | None) -> str | None:
+    """What the string data shows, in one sentence. None when nothing stands out."""
+    if not found:
+        return None
+    since = found.get("since")
+    return (f"String data: input {string_name(found.get('string'))} fell from about "
+            f"{found.get('usual_pct')}% of this inverter's power to {found.get('now_pct')}%"
+            + (f" on {_short(since)}" if since else "")
+            + f", while the other {'input' if found.get('strings') == 2 else 'inputs'} "
+              "carried on. That points to this string: its panels, cable, connector or fuse.")
+
+
+def load_strings(as_of: dt.date) -> dict[str, dict[str, dict[dt.date, float]]]:
+    """sn -> input -> day -> average W, for the history the health check uses."""
+    out: dict[str, dict[str, dict[dt.date, float]]] = {}
+    for r in _rows("select device_sn, string_key, day::text as day, mean_w from saj_string_day "
+                   "where day >= $1::date and day <= $2::date",
+                   [str(as_of - dt.timedelta(days=HEALTH_HISTORY_DAYS)), str(as_of)]):
+        day = _day(r["day"])
+        if day:
+            out.setdefault(str(r["device_sn"]), {}).setdefault(
+                str(r["string_key"]), {})[day] = _num(r["mean_w"])
+    return out
+
+
 def health_note(r: dict, as_of: dt.date, total: int = 1, flagged: int = 1) -> str:
     """One plain sentence: what was seen, and what usually causes it."""
     status, since, change = r.get("status"), r.get("since"), r.get("change_pct")
+    if status == "STRING_DOWN":
+        text = (r.get("string_note") or "String data: one input fell behind the others.")
+        text = text.replace("String data: input", "Input", 1)
+        if total > 1:
+            text = f"{flagged} of {total} inverters affected. Worst one: {text[0].lower()}{text[1:]}"
+        return text
     drop = f"{abs(change):.0f}%" if change is not None else "well"
     when = f" since {_short(since)}" if since else ""
     if status == "STOPPED":
@@ -355,6 +399,8 @@ def health_note(r: dict, as_of: dt.date, total: int = 1, flagged: int = 1) -> st
         text = f"No generation recorded in the last {HEALTH_HISTORY_DAYS} days."
     if total > 1 and status in health.FLAGGED:
         text = f"{flagged} of {total} inverters affected. Worst one: {text[0].lower()}{text[1:]}"
+    if r.get("string_note"):
+        text += " " + r["string_note"]
     return text
 
 
@@ -369,6 +415,20 @@ def refresh_health(now: str, as_of: dt.date) -> int:
         if day:
             daily.setdefault(str(r["device_sn"]), {})[day] = _num(r["kwh"])
     weather, results = health.analyse(daily, as_of)
+    try:  # string data sharpens the picture; the inverter results stand without it
+        strings = load_strings(as_of)
+    except Exception as e:  # noqa: BLE001
+        strings = {}
+        print(f"[monitor] string data not read: {e}", flush=True)
+    for sn, r in results.items():
+        mine = strings.get(sn) or {}
+        r["string_days"] = len({d for by_day in mine.values() for d in by_day})
+        r["string_note"] = None
+        if r["status"] != "STOPPED":       # a stopped inverter has no shares to compare
+            r["string_note"] = string_note(health.analyse_strings(mine, as_of))
+            if r["string_note"] and r["status"] in ("HEALTHY", "NO_HISTORY", "INTERMITTENT",
+                                                    "POSSIBLE_DROP"):
+                r["status"] = "STRING_DOWN"
 
     def text(day):
         return str(day) if day else None
@@ -380,7 +440,8 @@ def refresh_health(now: str, as_of: dt.date) -> int:
     pg.upsert("saj_device_health", _HEALTH_COLS,
               [(sn, plant_of.get(sn), r["status"], r["change_pct"], text(r["since"]),
                 r["zero_days"], r["normal_kwh"], r["base_days"],
-                text(r["last_generation_day"]), r["trend"], str(as_of), now)
+                text(r["last_generation_day"]), r["trend"], str(as_of), now,
+                r["string_note"], r["string_days"])
                for sn, r in results.items()], "device_sn", _HEALTH_COLS[1:])
 
     by_plant: dict[str, list[dict]] = defaultdict(list)
@@ -398,6 +459,52 @@ def refresh_health(now: str, as_of: dt.date) -> int:
     pg.upsert("saj_plant_performance", _PLANT_HEALTH_COLS, rows, "plant_uid",
               _PLANT_HEALTH_COLS[1:])
     return len(results)
+
+
+def collect_strings(client, saj_lock=None, limit: int = 15, days: int = 30,
+                    pause: float = 1.0, sleep=None) -> dict:
+    """Fetch past string data for inverters the health check flagged.
+
+    The nightly sync only brings the last two days of string data. For an inverter
+    already flagged as dropped, that is too little to say which string changed, so
+    this reads its earlier days from SAJ (one small request per day). At most
+    `limit` inverters a night, to stay gentle on the portal. Never raises.
+    """
+    import contextlib
+    import time as _time
+    import fetcher
+    sleep = sleep or _time.sleep
+    lock = saj_lock if saj_lock is not None else contextlib.nullcontext()
+    out = {"ok": True, "inverters": 0, "days_fetched": 0, "error": None}
+    try:
+        ensure_schema()
+        wanted = _rows(
+            "select device_sn from saj_device_health "
+            "where status in ('DROPPED', 'POSSIBLE_DROP', 'STRING_DOWN') "
+            "and coalesce(string_days, 0) < $1 order by status, change_pct limit $2",
+            [days // 2, limit])
+        today = _myt_today()
+        for w in wanted:
+            sn = str(w["device_sn"])
+            have = {str(r["day"]) for r in _rows(
+                "select distinct day::text as day from saj_string_day where device_sn = $1",
+                [sn])}
+            out["inverters"] += 1
+            for i in range(1, days + 1):
+                day = str(today - dt.timedelta(days=i))
+                if day in have:
+                    continue
+                try:
+                    with lock:
+                        rows = client.generation_chart_day(sn, day)
+                    out["days_fetched"] += 1 if fetcher.save_string_day(sn, day, rows) else 0
+                except Exception as e:  # noqa: BLE001 — one bad day, not the run
+                    out["error"] = f"{sn} {day}: {type(e).__name__}: {e}"[:200]
+                sleep(pause)
+    except Exception as e:  # noqa: BLE001
+        out.update(ok=False, error=f"{type(e).__name__}: {e}"[:300])
+    print(f"[monitor] strings: {out}", flush=True)
+    return out
 
 
 def refresh() -> dict:
@@ -491,6 +598,7 @@ HEALTH_LABELS = (
     ("STOPPED", f"Stopped: no output for the last {health.STOPPED_DAYS} days"),
     ("DROPPED", f"Dropped: {health.DROP:.0%} or more below its own normal for "
                 f"{health.CONFIRM_DAYS} days"),
+    ("STRING_DOWN", "String down: one PV input fell to half its usual share or less"),
     ("POSSIBLE_DROP", f"Possible drop: {health.DROP:.0%} or more below normal for "
                       f"{health.RECENT_DAYS} days, not confirmed yet"),
     ("INTERMITTENT", f"Intermittent: no output on {health.GAP_DAYS} or more of the last "

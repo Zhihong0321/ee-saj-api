@@ -150,7 +150,10 @@ the result, so a monitoring app reads two of our own tables and nothing else:
   own past 90 days, so weather cancels out and no system size is needed. `STOPPED`,
   `DROPPED` (30% below its normal for 14 days), `POSSIBLE_DROP` (7 days),
   `INTERMITTENT`. Saved per inverter in `saj_device_health`, per day in
-  `saj_fleet_day`, and rolled up to the plant with a plain-language note
+  `saj_fleet_day`, and rolled up. Each PV input's daily power (SAJ's `Pow1`, `Pow2`…) is
+  kept in `saj_string_day`; an input whose share of its inverter's power halves is a
+  `STRING_DOWN`. Flagged inverters get their last 30 days of string data read back.
+  Results go to the plant with a plain-language note
 - sun peak hours = day's kWh / kWp; score = best day of the last 30 days / 3.3
 - `PROBLEM`: no data or 0 kWh for 3 days, counted back from the last day the fleet
   as a whole reported, so a sync outage does not flag everyone
