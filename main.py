@@ -834,9 +834,11 @@ def monitor_plants(
 @app.post("/monitor/refresh")
 def monitor_refresh(token: str | None = Query(None),
                     x_trigger_token: str | None = Header(None)):
-    """Recalculate sizes and scores now from stored data. No SAJ call."""
+    """Recalculate everything from stored data, in the background (a minute or two).
+    No SAJ call. `last_refresh` in /monitor/plants shows the outcome."""
     _check_auth(token or x_trigger_token)
-    return monitor.refresh()
+    threading.Thread(target=monitor.refresh, daemon=True).start()
+    return {"status": "started"}
 
 
 # ---- ops agent (PROTOTYPE) ------------------------------------------------

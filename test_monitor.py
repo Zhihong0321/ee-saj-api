@@ -98,7 +98,38 @@ class SizeTests(unittest.TestCase):
         self.assertIsNone(relinked[0][2])
 
 
+class MomentTests(unittest.TestCase):
+    def test_share_of_system_size_and_inverter_limit(self):
+        row = monitor.moment_row("P1", 7.44, {"at": "t", "w": 5060}, 5)
+        self.assertEqual(row, ("P1", "t", 5.06, 68.0, 5, True))
+        self.assertFalse(monitor.moment_row("P1", 28.32, {"at": "t", "w": 6000}, 25)[5])
+
+    def test_missing_parts_leave_blanks(self):
+        self.assertEqual(monitor.moment_row("P1", None, {}, None), ("P1",) + (None,) * 5)
+        self.assertEqual(monitor.moment_row("P1", None, {"at": "t", "w": "900"}, None),
+                         ("P1", "t", 0.9, None, None, None))
+
+    def test_every_plant_is_written_in_batches(self):
+        blank = dict.fromkeys(monitor._PERF_COLS)
+        rows = [tuple({**blank, "plant_uid": str(i), "as_of": "2026-12-20"}.values())
+                for i in range(monitor.MOMENT_BATCH + 1)]
+        with (patch.object(monitor, "_rows", return_value=[]) as read,
+              patch.object(monitor.pg, "upsert", side_effect=lambda t, c, r, *a: len(r))):
+            self.assertEqual(monitor.refresh_moments(rows), len(rows))
+        self.assertEqual(read.call_args.args[1][1:],
+                         ["2026-11-21T00:00:00+08:00", "2026-12-21T00:00:00+08:00"])
+
+
 class RefreshTests(unittest.TestCase):
+    def test_moment_failure_keeps_the_scores(self):
+        with (patch.object(monitor, "ensure_schema"),
+              patch.object(monitor, "refresh_sizes", return_value=1),
+              patch.object(monitor, "compute", return_value=[("P1",)]),
+              patch.object(monitor, "refresh_moments", side_effect=RuntimeError("slow")),
+              patch.object(monitor.pg, "upsert", return_value=1)):
+            out = monitor.refresh()
+        self.assertEqual((out["plants_scored"], len(out["errors"])), (1, 1))
+
     def test_queries_survive_the_production_driver(self):
         # psycopg2 reads a bare % as a placeholder; the HTTP proxy does not, so
         # only production fails. Render every statement the way it does.
@@ -107,16 +138,19 @@ class RefreshTests(unittest.TestCase):
         def run(sql, params=None):
             text, values = monitor.pg._to_psycopg(sql, params)
             seen.append(text % tuple(values))
+            if "from saj_plant p left join customer" in sql:
+                return {"rows": [{"plant_uid": "P1"}]}
             return {"rows": []}
         with patch.object(monitor.pg, "run", side_effect=run):
             self.assertEqual(monitor.refresh()["errors"], [])
             monitor.report()
-        self.assertGreater(len(seen), 8)
+        self.assertTrue(any("ac_power_w" in s for s in seen))
 
     def test_size_failure_still_scores_every_plant(self):
         with (patch.object(monitor, "ensure_schema"),
               patch.object(monitor, "refresh_sizes", side_effect=RuntimeError("no invoice table")),
               patch.object(monitor, "compute", return_value=[("P1",), ("P2",)]),
+              patch.object(monitor, "refresh_moments", return_value=2),
               patch.object(monitor.pg, "upsert", side_effect=lambda t, c, rows, *a: len(rows))):
             out = monitor.refresh()
         self.assertFalse(out["ok"])

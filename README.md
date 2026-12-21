@@ -150,11 +150,16 @@ the result, so a monitoring app reads two of our own tables and nothing else:
 - `PROBLEM`: no data or 0 kWh for 3 days, counted back from the last day the fleet
   as a whole reported, so a sync outage does not flag everyone
 - `LOW`: score below 0.95; otherwise `OK`
+- best moment: highest 5-minute power in the same 30 days, as time, kW and % of
+  system size. Shown beside the score, it never changes the status.
+  `reached_inverter_rating` is true when the inverter hit its rating, which explains
+  a low % on its own
 - not scored, with the reason: `NOT_ENOUGH_DATA` (14 days or fewer), `NOT_LINKED`,
   `NO_SYSTEM_SIZE`
 
 `GET /monitor/plants[?status=LOW]` returns the saved rows, worst first.
-`POST /monitor/refresh` recalculates now. Both need the trigger token.
+`POST /monitor/refresh` recalculates in the background; `last_refresh` in the
+first shows the outcome. Both need the trigger token.
 
 ## Fast sync — one named customer or plant
 

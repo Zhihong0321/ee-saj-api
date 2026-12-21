@@ -3,6 +3,8 @@
     sun peak hours of a day = kWh that day / system kWp
     score                   = best day of the last 30 days / 3.3
     LOW                     = score below 0.95
+    best moment             = highest 5-minute power of those 30 days, shown
+                              beside the score; it never changes the status
 
 Two tables hold everything a monitoring app needs, so it never has to touch SAJ
 or the invoice tables:
@@ -35,6 +37,8 @@ FULLY_PAID = 0.99
 # No Malaysian site gets this much sun; the recorded size must be too small.
 IMPLAUSIBLE_SUNPEAK = 7.0
 
+MOMENT_BATCH = 10       # plants per query: the web service shares one connection
+
 STATUSES = ("PROBLEM", "LOW", "OK", "NO_SYSTEM_SIZE", "NOT_LINKED", "NOT_ENOUGH_DATA")
 
 _SIZE_COLS = ["plant_uid", "customer_id", "kwp", "panel_qty", "panel_watt",
@@ -42,7 +46,10 @@ _SIZE_COLS = ["plant_uid", "customer_id", "kwp", "panel_qty", "panel_watt",
 _PERF_COLS = ["plant_uid", "plant_name", "customer_id", "customer_name", "kwp",
               "status", "score", "best_day", "best_day_kwh", "best_sunpeak",
               "days_with_data", "last_generation_day", "as_of", "note", "updated_at"]
+_MOMENT_COLS = ["plant_uid", "best_moment", "best_moment_kw", "best_moment_pct",
+                "inverter_kw", "reached_inverter_rating"]
 _refresh_lock = threading.Lock()
+last_refresh: dict | None = None     # outcome of the latest run, for the report
 
 
 def _rows(sql: str, params=None) -> list[dict]:
@@ -83,6 +90,12 @@ def ensure_schema() -> None:
                best_day date, best_day_kwh numeric, best_sunpeak numeric,
                days_with_data integer, last_generation_day date, as_of date,
                note text, updated_at timestamptz)""")
+    _rows("""alter table saj_plant_performance
+               add column if not exists best_moment timestamptz,
+               add column if not exists best_moment_kw numeric,
+               add column if not exists best_moment_pct numeric,
+               add column if not exists inverter_kw numeric,
+               add column if not exists reached_inverter_rating boolean""")
 
 
 # ---- system size ----------------------------------------------------------
@@ -233,10 +246,64 @@ def compute(now: str, today: dt.date | None = None) -> list[tuple]:
     return out
 
 
+# ---- best moment ----------------------------------------------------------
+def moment_row(uid: str, kwp, moment: dict, inverter_kw) -> tuple:
+    """One plant's best moment, as a share of its panels and against its inverter.
+
+    Reaching the inverter's rating explains a low share of system size: the panels
+    could give more but the inverter could not. SAJ units run to about 110%.
+    """
+    kw, kwp, inverter_kw = _num(moment.get("w")) / 1000, _num(kwp), _num(inverter_kw)
+    return (uid, moment.get("at") if kw else None, round(kw, 2) if kw else None,
+            round(kw / kwp * 100, 1) if kw and kwp else None, inverter_kw or None,
+            kw >= inverter_kw if kw and inverter_kw else None)
+
+
+def refresh_moments(rows: list[tuple]) -> int:
+    """Save each scored plant's best moment. -> rows written.
+
+    Inverters in one plant do not report on the same second, so readings are put
+    in 5-minute slots and added up per slot before taking the highest.
+    """
+    if not rows:
+        return 0
+    plants = [dict(zip(_PERF_COLS, r)) for r in rows]
+    as_of = _day(plants[0]["as_of"]) or _myt_today()
+    start = f"{as_of - dt.timedelta(days=WINDOW_DAYS - 1)}T00:00:00+08:00"
+    end = f"{as_of + dt.timedelta(days=1)}T00:00:00+08:00"
+    # A total that misses one inverter's rating would be too small: leave it out.
+    inverter = {str(r["plant_uid"]): r["kw"] for r in _rows(
+        "select plant_uid, case when count(*) = count(nullif(rated_power_kw, 0)) "
+        "then sum(rated_power_kw) end as kw "
+        "from saj_device where plant_uid is not null group by 1")}
+    written = 0
+    for i in range(0, len(plants), MOMENT_BATCH):
+        batch = plants[i:i + MOMENT_BATCH]
+        moments = {str(r["plant_uid"]): r for r in _rows(
+            "with slot as (select d.plant_uid, r.device_sn, "
+            "  floor(extract(epoch from r.ts) / 300) * 300 as s, avg(r.ac_power_w) as w "
+            "  from saj_device d join saj_reading r on r.device_sn = d.device_sn "
+            "  where d.plant_uid = any($1::text[]) and r.ts >= $2::timestamptz "
+            "  and r.ts < $3::timestamptz and r.ac_power_w > 0 group by 1, 2, 3), "
+            "total as (select plant_uid, s, sum(w) as w from slot group by 1, 2) "
+            "select distinct on (plant_uid) plant_uid, to_timestamp(s)::text as at, w "
+            "from total order by plant_uid, w desc, s",
+            [[p["plant_uid"] for p in batch], start, end])}
+        written += pg.upsert(
+            "saj_plant_performance", _MOMENT_COLS,
+            [moment_row(p["plant_uid"], p["kwp"], moments.get(p["plant_uid"]) or {},
+                        inverter.get(p["plant_uid"])) for p in batch],
+            "plant_uid", _MOMENT_COLS[1:])
+    return written
+
+
 def refresh() -> dict:
-    """Update sizes, then scores. Never raises; a failed part is reported."""
+    """Update sizes, then scores, then best moments. Never raises; a failed part is reported."""
+    global last_refresh
     now = dt.datetime.now(dt.timezone.utc).isoformat()
-    result = {"ok": True, "at": now, "sizes_written": 0, "plants_scored": 0, "errors": []}
+    result = {"ok": True, "at": now, "sizes_written": 0, "plants_scored": 0,
+              "moments_written": 0, "errors": []}
+    rows: list[tuple] = []
     with _refresh_lock:
         try:
             ensure_schema()
@@ -249,7 +316,12 @@ def refresh() -> dict:
                 "saj_plant_performance", _PERF_COLS, rows, "plant_uid", _PERF_COLS[1:])
         except Exception as e:  # noqa: BLE001 — the previous rows stay in place
             result["errors"].append(f"scores: {type(e).__name__}: {e}"[:300])
+        try:
+            result["moments_written"] = refresh_moments(rows)
+        except Exception as e:  # noqa: BLE001 — the score stands without it
+            result["errors"].append(f"best moment: {type(e).__name__}: {e}"[:300])
     result["ok"] = not result["errors"]
+    last_refresh = result
     print(f"[monitor] {result}", flush=True)
     return result
 
@@ -260,7 +332,13 @@ def report(status: str | None = None) -> dict:
                  "f.kwp::float8 as kwp, s.panel_qty, s.panel_watt, s.invoice_id, "
                  "f.status, f.score::float8 as score, "
                  "f.best_sunpeak::float8 as best_sunpeak, f.best_day::text as best_day, "
-                 "f.best_day_kwh::float8 as best_day_kwh, f.days_with_data, "
+                 "f.best_day_kwh::float8 as best_day_kwh, "
+                 "to_char(f.best_moment at time zone 'Asia/Kuala_Lumpur', "
+                 "'YYYY-MM-DD HH24:MI') as best_moment_myt, "
+                 "f.best_moment_kw::float8 as best_moment_kw, "
+                 "f.best_moment_pct::float8 as best_moment_pct, "
+                 "f.inverter_kw::float8 as inverter_kw, f.reached_inverter_rating, "
+                 "f.days_with_data, "
                  "f.last_generation_day::text as last_generation_day, "
                  "f.as_of::text as as_of, f.note, f.updated_at::text as updated_at "
                  "from saj_plant_performance f left join saj_plant_size s "
@@ -275,4 +353,5 @@ def report(status: str | None = None) -> dict:
     return {"rule": {"standard_sunpeak": STANDARD_SUNPEAK, "low_below": LOW_BELOW,
                      "min_days_with_data": MIN_DAYS + 1, "window_days": WINDOW_DAYS,
                      "problem_after_days": PROBLEM_DAYS},
+            "last_refresh": last_refresh,
             "counts": counts, "count": len(rows), "plants": rows}
