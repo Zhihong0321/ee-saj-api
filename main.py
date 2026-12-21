@@ -826,12 +826,17 @@ def monitor_page():
 @app.get("/monitor/report")
 def monitor_report(token: str | None = Query(None),
                    x_trigger_token: str | None = Header(None)):
-    """Daily report: plants by days of data and best output vs inverter rating."""
-    _check_auth(token or x_trigger_token)
+    """Daily report: plants by days of data and best output vs inverter rating.
+
+    The totals are open, like the other status endpoints, so the page always shows
+    a report. The plant list holds customer names, so it needs the token.
+    """
     try:
-        return monitor.daily_report()
+        out = monitor.daily_report()
     except Exception as e:  # noqa: BLE001
         raise HTTPException(500, str(e))
+    locked = bool(TRIGGER_TOKEN) and (token or x_trigger_token) != TRIGGER_TOKEN
+    return {**out, "names_locked": locked, "plants": [] if locked else out["plants"]}
 
 
 @app.get("/monitor/plants")

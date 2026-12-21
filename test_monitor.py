@@ -2,6 +2,7 @@ import datetime as dt
 import unittest
 from unittest.mock import patch
 
+import main
 import monitor
 
 AS_OF = dt.date(2026, 12, 20)
@@ -143,6 +144,20 @@ class DailyReportTests(unittest.TestCase):
     def test_no_saved_rows_yet_still_gives_a_report(self):
         with patch.object(monitor, "report", return_value={"plants": []}):
             self.assertEqual(monitor.daily_report()["groups"][0]["plants"], 0)
+
+
+class ReportAccessTests(unittest.TestCase):
+    def test_totals_are_open_and_names_need_the_token(self):
+        report = {"groups": [{"plants": 3}], "plants": [{"customer_name": "Ah Seng"}]}
+        with (patch.object(main, "TRIGGER_TOKEN", "right"),
+              patch.object(main.monitor, "daily_report", return_value=report)):
+            for token in (None, "wrong"):
+                out = main.monitor_report(token=token, x_trigger_token=None)
+                self.assertEqual(out["groups"], report["groups"])
+                self.assertNotIn("Ah Seng", str(out))
+                self.assertTrue(out["names_locked"])
+            out = main.monitor_report(token=None, x_trigger_token="right")
+        self.assertEqual((out["names_locked"], len(out["plants"])), (False, 1))
 
 
 class RefreshTests(unittest.TestCase):

@@ -43,7 +43,10 @@ PAGE = """<!doctype html>
   @media (max-width:600px){
     body{padding:16px 8px} .card{padding:12px}
     #matrix{font-size:13px} #matrix th,#matrix td{padding:8px 4px} .big{font-size:18px}}
-  #msg{color:var(--bad);font-size:14px;margin-top:10px}
+  #msg,.bad{color:var(--bad);font-size:14px;margin-top:10px}
+  .row{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px}
+  button.go{font:inherit;font-weight:600;padding:8px 16px;border:0;border-radius:7px;
+            background:#1f6feb;color:#fff;cursor:pointer}
 </style>
 </head>
 <body>
@@ -51,11 +54,6 @@ PAGE = """<!doctype html>
   <h1>Daily solar report</h1>
   <div class="dim" id="period">Loading&hellip;</div>
   <div id="msg" role="status"></div>
-  <div class="card" id="login" hidden>
-    <label for="token">Trigger token</label><br>
-    <input id="token" type="password" autocomplete="off">
-  </div>
-
   <div class="card" id="reportcard" hidden>
     <h2>Did the inverter reach its full rating?</h2>
     <div class="dim">Each plant's best moment in the period, compared with its inverter's
@@ -66,6 +64,13 @@ PAGE = """<!doctype html>
 
   <div class="card" id="listcard" hidden>
     <h2 id="listtitle" tabindex="-1"></h2>
+    <form id="login" hidden>
+      <label for="token">Customer names need the trigger token (the same one as Fast Sync).
+        This browser remembers it.</label>
+      <div class="row"><input id="token" type="password" autocomplete="off">
+        <button class="go">Show names</button></div>
+      <div class="bad" id="tokmsg" role="alert"></div>
+    </form>
     <div class="scroll"><table id="list"></table></div>
   </div>
 </div>
@@ -79,21 +84,17 @@ const date = s => s ? new Date(s + 'T00:00:00').toLocaleDateString('en-GB',
   {day:'numeric', month:'short', year:'numeric'}) : '-';
 // Same storage key as the other pages: one token for all of them.
 const KEY = 'saj_bf_token';
-let data = null;
+let data = null, picked = null;
 
 async function load(){
   $('msg').textContent = '';
   try{
     const r = await fetch('/monitor/report',
       {headers: {'X-Trigger-Token': localStorage.getItem(KEY) || ''}});
-    if (r.status === 401){
-      $('login').hidden = false; $('period').textContent = 'Enter the token to see the report.';
-      return;
-    }
     const j = await r.json();
     if (!r.ok) throw new Error(j.detail || 'HTTP ' + r.status);
-    data = j; $('login').hidden = true; render();
-  }catch(e){ $('msg').textContent = 'Could not load the report: ' + e.message; }
+    data = j; render();
+  }catch(e){ $('period').textContent = ''; $('msg').textContent = 'Could not load the report: ' + e.message; }
 }
 
 function render(){
@@ -118,17 +119,23 @@ function render(){
   $('rest').textContent = nf(data.under_7_days) + ' more plants have fewer than 7 days ' +
     'of data, so they are not analysed yet.';
   $('reportcard').hidden = false;
-  document.querySelectorAll('button.n').forEach(b => b.onclick = () => show(b));
+  document.querySelectorAll('button.n').forEach(b => {
+    b.onclick = () => show(b);
+    if (picked && b.dataset.g === picked.g && b.dataset.b === picked.b) show(b);
+  });
 }
 
 function show(btn){
   document.querySelectorAll('button.n').forEach(b =>
     b.setAttribute('aria-pressed', String(b === btn)));
   const {g, b} = btn.dataset;
+  picked = {g, b};
   const rows = (data.plants || []).filter(p => p.group === g && p.band === b);
   const label = (list, key) => ((list || []).find(x => x.key === key) || {}).label || key;
   $('listtitle').textContent = label(data.bands, b) + ', ' + label(data.groups, g) +
-    ': ' + nf(rows.length);
+    ': ' + btn.textContent;
+  $('login').hidden = !data.names_locked;
+  $('list').hidden = !!data.names_locked;
   $('list').innerHTML = '<tr><th scope="col">Customer</th><th scope="col">% of rating</th>' +
     '<th scope="col">Best kW</th><th scope="col">Inverter kW</th>' +
     '<th scope="col">Best moment</th><th scope="col">System kWp</th>' +
@@ -146,8 +153,12 @@ function show(btn){
 }
 
 $('token').value = localStorage.getItem(KEY) || '';
-$('token').addEventListener('change', () => {
-  localStorage.setItem(KEY, $('token').value.trim()); load();
+$('login').addEventListener('submit', async e => {
+  e.preventDefault();
+  localStorage.setItem(KEY, $('token').value.trim());
+  $('tokmsg').textContent = '';
+  await load();
+  if (data && data.names_locked) $('tokmsg').textContent = 'That token is not correct.';
 });
 load();
 </script>
