@@ -169,8 +169,6 @@ PAGE = r"""<!doctype html>
   .cap{font-size:14px;color:var(--dim)}
   #msg{padding:16px 0}
   a{color:var(--link);text-underline-offset:3px}
-  .guide{margin-top:32px;font-weight:600}
-  .guide a{display:inline-block;padding:10px 0}
 </style>
 </head>
 <body>
@@ -219,7 +217,6 @@ PAGE = r"""<!doctype html>
       <p class="dim">Not analysed yet. They join the other checks at 7 days.</p>
       <ul class="rows" id="r-new"></ul>
     </section>
-    <p class="guide"><a href="/monitor/guide">How the monitoring works, with pictures</a><br><a href="/monitor/guide#zh" lang="zh-Hans">监控说明（中文）</a></p>
   </div>
 </div></main>
 

@@ -231,7 +231,7 @@ const start=()=>{let v=location.hash.slice(1);if(v!='zh'&&v!='en'){v='';try{v=lo
 addEventListener('hashchange',start);start();
 // Inside the app the counts come from the live report. Anywhere else (a saved copy,
 // the shared page) there is no report to read, so the printed ones stay.
-if(location.pathname.startsWith('/monitor')){$('back').hidden=false;
+if(location.pathname.startsWith('/monitor')){$('back').hidden=!!$('menu');
  fetch('/monitor/report').then(r=>r.ok?r.json():Promise.reject()).then(d=>{
   const g=d.groups||[],f=n=>Number(n).toLocaleString('en'),sum=(k,x)=>g.reduce((n,q)=>n+((q[k]||{})[x]||0),0),of=n=>[f(n)+(n==1?' plant':' plants'),f(n)+' 个电站'];
   if(!d.period_end||!g.length)return;

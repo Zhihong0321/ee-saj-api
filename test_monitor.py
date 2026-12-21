@@ -216,7 +216,23 @@ class GuideTests(unittest.TestCase):
         self.assertIn(f"from {near} with nearby plants to compare, {fleet} without", page)
         self.assertIn(f"低 {near} 或以上（附近没有足够电站时为 {fleet}）", page)
         self.assertIn(f"at least {monitor.health.MIN_NEIGHBOURS} plants to compare", page)
-        self.assertIn('href="/monitor/guide"', PAGE)
+
+    def test_every_page_has_the_same_menu(self):
+        import menu
+        pages = {"/monitor": main.monitor_page, "/monitor/guide": main.monitor_guide,
+                 "/fast": main.fast_sync_page, "/backfill": main.backfill_page,
+                 "/accounts": main.accounts_page}
+        self.assertEqual(set(pages), {path for path, _ in menu.ITEMS})
+        for path, page in pages.items():
+            html = page().body.decode("utf-8")
+            for target, name in menu.ITEMS:
+                self.assertIn(f'<a href="{target}"', html)
+            self.assertIn(f'<a href="{path}" aria-current=page>', html)
+
+    def test_main_address_opens_the_report_for_people(self):
+        self.assertEqual(main.home("text/html,*/*").headers["location"], "/monitor")
+        self.assertTrue(main.home("*/*")["ok"])
+        self.assertTrue(main.home(None)["ok"])
 
     def test_missing_guide_file_does_not_raise(self):
         with patch.object(main.os.path, "abspath", return_value="/nowhere/main.py"):

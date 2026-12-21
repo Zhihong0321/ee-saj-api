@@ -39,7 +39,7 @@ import threading
 import datetime as dt
 
 from fastapi import FastAPI, HTTPException, Header, Query, Body
-from fastapi.responses import HTMLResponse
+from fastapi.responses import HTMLResponse, RedirectResponse
 
 import fetcher
 import pg
@@ -54,6 +54,7 @@ import string_history
 import portal_daily
 import sync_new_customer
 from backfill_page import PAGE as BACKFILL_PAGE
+from menu import with_menu
 from monitor_page import PAGE as MONITOR_PAGE
 from fast_sync_page import PAGE as FAST_SYNC_PAGE
 from accounts_page import PAGE as ACCOUNTS_PAGE
@@ -111,6 +112,13 @@ def _check_auth(token: str | None):
 
 
 @app.get("/")
+def home(accept: str | None = Header(None)):
+    """People get the report; programs that ask without wanting HTML get /health."""
+    if "text/html" in (accept or ""):
+        return RedirectResponse("/monitor")
+    return health()
+
+
 @app.get("/health")
 def health():
     return {
@@ -631,14 +639,14 @@ def sync_customer_new(
 @app.get("/sync/fast/page", response_class=HTMLResponse)
 def fast_sync_page():
     """Browser control page for the fast sync — the endpoint is curl-only otherwise."""
-    return HTMLResponse(FAST_SYNC_PAGE)
+    return HTMLResponse(with_menu(FAST_SYNC_PAGE, "/fast", 24))
 
 
 # ---- SAJ account management (DB-backed; replaces SAJ_USER/SAJ_PASS env) -----
 @app.get("/accounts", response_class=HTMLResponse)
 def accounts_page():
     """Browser page to manage the SAJ portal logins the fetcher uses."""
-    return HTMLResponse(ACCOUNTS_PAGE)
+    return HTMLResponse(with_menu(ACCOUNTS_PAGE, "/accounts", 24))
 
 
 @app.get("/accounts/list")
@@ -730,7 +738,7 @@ def sync_fast_log(limit: int = Query(5, ge=1, le=FAST_RUN_HISTORY)):
 # worker pool with its progress in Postgres, driven from /backfill.
 @app.get("/backfill", response_class=HTMLResponse)
 def backfill_page():
-    return HTMLResponse(BACKFILL_PAGE)
+    return HTMLResponse(with_menu(BACKFILL_PAGE, "/backfill", 24))
 
 
 @app.post("/backfill/start")
@@ -823,7 +831,7 @@ def maintenance_retention_status():
 @app.get("/monitor", response_class=HTMLResponse)
 def monitor_page():
     """Browser page for the daily report."""
-    return HTMLResponse(MONITOR_PAGE)
+    return HTMLResponse(with_menu(MONITOR_PAGE, "/monitor"))
 
 
 @app.get("/monitor/guide", response_class=HTMLResponse)
@@ -832,7 +840,7 @@ def monitor_guide():
     try:
         with open(os.path.join(os.path.dirname(os.path.abspath(__file__)),
                                "monitor_guide.html"), encoding="utf-8") as f:
-            return HTMLResponse(f.read())
+            return HTMLResponse(with_menu(f.read(), "/monitor/guide"))
     except OSError as e:
         print(f"[monitor] guide not readable: {e}", flush=True)
         return HTMLResponse("<p>The guide file is missing from this deployment. "
