@@ -99,6 +99,20 @@ class SizeTests(unittest.TestCase):
 
 
 class RefreshTests(unittest.TestCase):
+    def test_queries_survive_the_production_driver(self):
+        # psycopg2 reads a bare % as a placeholder; the HTTP proxy does not, so
+        # only production fails. Render every statement the way it does.
+        seen = []
+
+        def run(sql, params=None):
+            text, values = monitor.pg._to_psycopg(sql, params)
+            seen.append(text % tuple(values))
+            return {"rows": []}
+        with patch.object(monitor.pg, "run", side_effect=run):
+            self.assertEqual(monitor.refresh()["errors"], [])
+            monitor.report()
+        self.assertGreater(len(seen), 8)
+
     def test_size_failure_still_scores_every_plant(self):
         with (patch.object(monitor, "ensure_schema"),
               patch.object(monitor, "refresh_sizes", side_effect=RuntimeError("no invoice table")),

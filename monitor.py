@@ -123,7 +123,7 @@ def refresh_sizes(now: str) -> int:
         "where i.linked_customer in (select customer_id from saj_plant) "
         "and coalesce(i.is_deleted, false) = false "
         "and coalesce(i.status, '') <> 'deleted' "
-        "and coalesce(i.type, '') not ilike 'deleted%' and i.paid_amount > 0")
+        "and lower(left(coalesce(i.type, ''), 7)) <> 'deleted' and i.paid_amount > 0")
     saved = {str(r["plant_uid"]): r for r in _rows("select * from saj_plant_size")}
 
     by_customer: dict[str, list[dict]] = defaultdict(list)
