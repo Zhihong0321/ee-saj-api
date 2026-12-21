@@ -50,6 +50,7 @@ import retention
 import accounts
 import auto_link
 import monitor
+import string_history
 import portal_daily
 import sync_new_customer
 from backfill_page import PAGE as BACKFILL_PAGE
@@ -841,6 +842,30 @@ def monitor_report(token: str | None = Query(None),
     return {**out, "names_locked": locked, "plants": [] if locked else out["plants"]}
 
 
+@app.post("/monitor/strings/backfill")
+def monitor_strings_backfill(
+    days: int = Query(30, ge=1, le=60, description="how many past days to read back"),
+    token: str | None = Query(None),
+    x_trigger_token: str | None = Header(None),
+):
+    """Read back past string data for every inverter, in the background. Days we
+    already hold are skipped, so it is safe to start again."""
+    _check_auth(token or x_trigger_token)
+    return string_history.start(days)
+
+
+@app.post("/monitor/strings/backfill/stop")
+def monitor_strings_backfill_stop(token: str | None = Query(None),
+                                  x_trigger_token: str | None = Header(None)):
+    _check_auth(token or x_trigger_token)
+    return string_history.stop()
+
+
+@app.get("/monitor/strings/backfill")
+def monitor_strings_backfill_status():
+    return string_history.state
+
+
 @app.get("/monitor/plants")
 def monitor_plants(
     status: str | None = Query(None, description="PROBLEM | LOW | OK | NO_SYSTEM_SIZE | "
@@ -952,6 +977,12 @@ def _refresh_monitor():
     """Score on boot too: a redeploy mid-sweep would otherwise skip that night's.
     In the background, so it cannot hold up startup."""
     threading.Thread(target=monitor.refresh, daemon=True).start()
+
+
+@app.on_event("startup")
+def _resume_string_history():
+    """Carry on a string read-back that a restart interrupted."""
+    threading.Thread(target=string_history.resume_if_interrupted, daemon=True).start()
 
 
 @app.on_event("startup")

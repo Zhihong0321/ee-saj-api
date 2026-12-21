@@ -170,6 +170,10 @@ days of data (30 or more, 7 to 29), then by best-day score and by how close thei
 best moment came to the inverter's rating. The page explains both calculations. `GET /monitor/report` is the same as JSON. The totals
 are open; the plant lists, which hold customer names, need the trigger token.
 
+`POST /monitor/strings/backfill?days=30` reads back past string data for every
+inverter in the background (spare SAJ accounts, skips days already held, resumes
+after a restart). `GET` the same path for progress; `.../stop` to stop.
+
 `GET /monitor/plants[?status=LOW]` returns the saved rows, worst first.
 `POST /monitor/refresh` recalculates in the background; `last_refresh` in the
 first shows the outcome. Both need the trigger token.
