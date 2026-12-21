@@ -125,7 +125,8 @@ PAGE = """<!doctype html>
           has failed: its panels, cable, connector or fuse.</li>
       </ol>
       <p>When a dropped inverter has string data, its line in the list says which input
-        fell and on which day. String data is collected from now on, and for flagged
+        fell and on which day. If instead all inputs fell together, it says so: that is
+        not a failed string, and points to shading, dirt, an output limit or weather. String data is collected from now on, and for flagged
         inverters we also read back the last 30 days.</p>
       <p><b>How sure is it?</b> A flag is a reason to look, not proof. Weather differs
         between towns, so in rainy weeks a few healthy plants can be flagged. Tested on

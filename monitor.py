@@ -350,6 +350,24 @@ def string_note(found: dict | None) -> str | None:
               "carried on. That points to this string: its panels, cable, connector or fuse.")
 
 
+def dropped_string_note(seen: dict | None, since: dt.date | None) -> str | None:
+    """For a dropped inverter where no single string moved: what the strings show."""
+    if not seen:
+        return None
+    first = seen.get("first")
+    if seen.get("silent") and (since is None or (first and since <= first)):
+        names = " and ".join(string_name(k) for k in seen["silent"])
+        return (f"String data: input {names} gave no power on any day we hold"
+                + (f" (from {_short(first)})" if first else "")
+                + ". The drop began before that, so if that input is meant to be "
+                  "connected, its string is the cause.")
+    if not seen.get("silent"):
+        return (f"String data: all {seen.get('inputs')} inputs fell together, so it is not "
+                "one failed string. Look at shading, dirt, an output limit set on the "
+                "inverter, or local weather.")
+    return None
+
+
 def load_strings(as_of: dt.date) -> dict[str, dict[str, dict[dt.date, float]]]:
     """sn -> input -> day -> average W, for the history the health check uses."""
     out: dict[str, dict[str, dict[dt.date, float]]] = {}
@@ -426,6 +444,9 @@ def refresh_health(now: str, as_of: dt.date) -> int:
         r["string_note"] = None
         if r["status"] != "STOPPED":       # a stopped inverter has no shares to compare
             r["string_note"] = string_note(health.analyse_strings(mine, as_of))
+            if not r["string_note"] and r["status"] == "DROPPED":
+                r["string_note"] = dropped_string_note(
+                    health.string_overview(mine, as_of), r["since"])
             if r["string_note"] and r["status"] in ("HEALTHY", "NO_HISTORY", "INTERMITTENT",
                                                     "POSSIBLE_DROP"):
                 r["status"] = "STRING_DOWN"

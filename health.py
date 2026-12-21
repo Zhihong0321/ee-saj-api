@@ -157,3 +157,19 @@ def analyse_strings(strings: dict[str, dict[dt.date, float]], as_of: dt.date) ->
         if worst is None or now / usual < worst["now_pct"] / max(worst["usual_pct"], 1):
             worst = found
     return worst
+
+
+def string_overview(strings: dict[str, dict[dt.date, float]], as_of: dt.date) -> dict | None:
+    """What the stored string days show as a whole, for an inverter already flagged.
+
+    -> {"first": first day held, "inputs": n, "silent": inputs that gave under 1% of
+    the power on every day}, or None when there is too little to say anything.
+    """
+    days = sorted({d for by_day in strings.values() for d in by_day if d <= as_of})
+    total = {d: sum((by_day.get(d) or 0) for by_day in strings.values()) for d in days}
+    days = [d for d in days if total[d] > 0]
+    if len(strings) < 2 or len(days) < STRING_MIN_DAYS + STRING_RECENT_DAYS:
+        return None
+    silent = sorted(key for key, by_day in strings.items()
+                    if all((by_day.get(d) or 0) / total[d] < 0.01 for d in days))
+    return {"first": days[0], "inputs": len(strings), "silent": silent}

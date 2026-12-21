@@ -104,6 +104,18 @@ class StringTests(unittest.TestCase):
         self.assertEqual(monitor_fetcher.string_day_stats(rows),
                          {"Pow1": (12.0, 9.0, 2), "Pow2": (4.0, 4.0, 1)})
 
+    def test_dropped_inverter_without_a_moving_string_still_gets_an_answer(self):
+        silent = strings(second=0.0)                       # PV2 at zero on every day held
+        seen = health.string_overview(silent, AS_OF)
+        self.assertEqual((seen["silent"], seen["first"]), (["Pow2"], AS_OF - dt.timedelta(days=19)))
+        note = monitor.dropped_string_note(seen, AS_OF - dt.timedelta(days=30))
+        self.assertIn("input PV2 gave no power on any day we hold (from 1 Dec)", note)
+        self.assertIsNone(monitor.dropped_string_note(seen, AS_OF - dt.timedelta(days=5)))
+        together = monitor.dropped_string_note(health.string_overview(strings(), AS_OF), None)
+        self.assertIn("all 2 inputs fell together", together)
+        self.assertIsNone(health.string_overview(strings(days=4), AS_OF))
+        self.assertIsNone(monitor.dropped_string_note(None, None))
+
     def test_saving_strings_never_raises(self):
         with patch.object(monitor_fetcher.pg, "upsert", side_effect=RuntimeError("no table")):
             self.assertEqual(monitor_fetcher.save_string_day("SN", "2026-12-20",
