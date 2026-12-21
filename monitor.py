@@ -366,6 +366,14 @@ BANDS = (("full", "Reached full rating (100% or more)", 100),
          ("below_70", "Below 70%", 0))
 NOT_RECORDED = ("not_recorded", "Inverter rating not recorded")
 NO_READINGS = ("no_readings", "No readings in the last 30 days")
+SCORE_LABELS = (
+    ("OK", "Good: best day reached 95% of the standard or more"),
+    ("LOW", "Low: best day was below 95% of the standard"),
+    ("PROBLEM", f"Problem: no data or 0 kWh for the last {PROBLEM_DAYS} days"),
+    ("NO_SYSTEM_SIZE", "Not calculated: system size (kWp) not known"),
+    ("NOT_LINKED", "Not calculated: plant not linked to a customer, so no system size"),
+    ("NOT_ENOUGH_DATA", f"Not calculated: {MIN_DAYS} days of data or fewer"),
+)
 
 
 def rating_band(plant: dict) -> tuple[str, float | None]:
@@ -380,12 +388,14 @@ def rating_band(plant: dict) -> tuple[str, float | None]:
 
 
 def daily_report() -> dict:
-    """Plants grouped by days of data, then by how near the inverter's rating they got.
+    """Plants grouped by days of data, then by best-day score and by how near the
+    inverter's rating their best moment got.
 
     Runs up to the last day the fleet reported, never today: today is unfinished.
     """
     plants = report()["plants"]
     groups = {key: {"key": key, "label": label, "plants": 0, "customers": set(),
+                    "scores": {k: 0 for k, _ in SCORE_LABELS},
                     "bands": {k: 0 for k, *_ in (*BANDS, NOT_RECORDED, NO_READINGS)}}
               for key, label, _ in GROUPS}
     out, too_new = [], 0
@@ -399,6 +409,7 @@ def daily_report() -> dict:
         g = groups[key]
         g["plants"] += 1
         g["bands"][band] += 1
+        g["scores"][p.get("status")] = g["scores"].get(p.get("status"), 0) + 1
         if p.get("customer_id"):
             g["customers"].add(p["customer_id"])
         out.append({**p, "group": key, "band": band, "inverter_pct": pct})
@@ -410,6 +421,7 @@ def daily_report() -> dict:
         "groups": [{**g, "customers": len(g["customers"])} for g in groups.values()],
         "bands": [{"key": k, "label": label} for k, label, *_ in
                   (*BANDS, NOT_RECORDED, NO_READINGS)],
+        "scores": [{"key": k, "label": label} for k, label in SCORE_LABELS],
         "under_7_days": too_new,
         "plants": out,
     }

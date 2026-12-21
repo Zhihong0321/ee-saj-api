@@ -39,10 +39,12 @@ PAGE = """<!doctype html>
   button:focus-visible,input:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
   input{padding:9px 11px;border-radius:7px;border:1px solid var(--line);
         background:var(--bg);color:var(--fg);font-size:14px;width:260px;max-width:100%}
-  #matrix th{white-space:normal}
+  .matrix th{white-space:normal}
+  p,ol{margin:8px 0;max-width:72ch} ol{padding-left:22px} li{margin:3px 0}
+  .eg{border-left:3px solid var(--accent);padding-left:10px}
   @media (max-width:600px){
     body{padding:16px 8px} .card{padding:12px}
-    #matrix{font-size:13px} #matrix th,#matrix td{padding:8px 4px} .big{font-size:18px}}
+    .matrix{font-size:13px} .matrix th,.matrix td{padding:8px 4px} .big{font-size:18px}}
   #msg,.bad{color:var(--bad);font-size:14px;margin-top:10px}
   .row{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px}
   button.go{font:inherit;font-weight:600;padding:8px 16px;border:0;border-radius:7px;
@@ -54,12 +56,42 @@ PAGE = """<!doctype html>
   <h1>Daily solar report</h1>
   <div class="dim" id="period">Loading&hellip;</div>
   <div id="msg" role="status"></div>
-  <div class="card" id="reportcard" hidden>
-    <h2>Did the inverter reach its full rating?</h2>
-    <div class="dim">Each plant's best moment in the period, compared with its inverter's
-      rated kW. Click a number to see the plants.</div>
-    <div class="scroll"><table id="matrix"></table></div>
-    <div class="dim" id="rest" style="margin-top:10px"></div>
+  <div id="report" hidden>
+    <p id="intro"></p>
+
+    <div class="card">
+      <h2>1. Best day: is the plant generating enough?</h2>
+      <p>For each plant we look at every day in the period and pick its <b>best day</b>, the
+        one with the most kWh. We use the best day, not the average, so rainy days do not
+        count against the plant. If even its best day is low, the plant or its recorded
+        size is likely wrong.</p>
+      <ol>
+        <li><b>Sun peak hours</b> = best day's kWh &divide; system size in kWp.</li>
+        <li><b>Score</b> = sun peak hours &divide; 3.3, our standard.</li>
+        <li>A score <b>below 95%</b> is low. That means the best day was under 3.135 sun peak
+          hours.</li>
+      </ol>
+      <p class="eg"><b>Example:</b> a 7.44 kWp system made 20 kWh on its best day.
+        20 &divide; 7.44 = 2.69 sun peak hours. 2.69 &divide; 3.3 = 81%, so it is low.</p>
+      <div class="scroll"><table class="matrix" id="scores"></table></div>
+    </div>
+
+    <div class="card">
+      <h2>2. Best moment: did the inverter reach its full rating?</h2>
+      <p>Inverters send a power reading about every 5 minutes. For each plant we pick its
+        <b>best moment</b>, the highest reading in the whole period, which can fall on a
+        different day from the best day.</p>
+      <ol>
+        <li><b>% of full rating</b> = best moment in kW &divide; the inverter's rated kW.</li>
+        <li><b>100% or more</b> means the inverter reached full power at least once. Going
+          slightly above 100% is normal.</li>
+        <li>A low % can mean a fault, shade or dirt. It can also mean the inverter is simply
+          larger than the panels need.</li>
+      </ol>
+      <p class="eg"><b>Example:</b> a 12 kW inverter's highest reading was 5.44 kW.
+        5.44 &divide; 12 = 45%, so it is counted in &ldquo;Below 70%&rdquo;.</p>
+      <div class="scroll"><table class="matrix" id="bands"></table></div>
+    </div>
   </div>
 
   <div class="card" id="listcard" hidden>
@@ -100,6 +132,22 @@ async function load(){
 function render(){
   $('period').textContent = date(data.period_start) + ' to ' + date(data.period_end) +
     '. Today is never included.';
+  $('intro').textContent = 'This report covers the last 30 finished days. Plants are split ' +
+    'into two groups by how many days of data we hold for them in total: 30 days or more, and ' +
+    '7 to 29 days. ' + nf(data.under_7_days) + ' newer plants have fewer than 7 days, so they ' +
+    'are not in the tables yet. Click any blue number to see the plants behind it.';
+  table('scores', data.scores);
+  table('bands', data.bands);
+  $('report').hidden = false;
+  document.querySelectorAll('button.n').forEach(b => {
+    b.onclick = () => show(b);
+    if (picked && b.dataset.g === picked.g && b.dataset.t === picked.t &&
+        b.dataset.k === picked.k) show(b);
+  });
+}
+
+// One table: a row per result, a column per group. `kind` is scores or bands.
+function table(kind, rows){
   const gs = data.groups || [];
   let h = '<tr><th scope="col"></th>' + gs.map(g => '<th scope="col">' + esc(g.label) +
     '</th><th scope="col">Share</th>').join('') + '</tr>';
@@ -107,45 +155,53 @@ function render(){
     nf(g.plants) + '</span></td><td>100%</td>').join('') + '</tr>';
   h += '<tr><td>Linked customers</td>' + gs.map(g => '<td>' + nf(g.customers) +
     '</td><td></td>').join('') + '</tr>';
-  (data.bands || []).forEach(b => {
+  (rows || []).forEach(b => {
     h += '<tr><td>' + esc(b.label) + '</td>' + gs.map(g => {
-      const n = (g.bands || {})[b.key] || 0;
+      const n = (g[kind] || {})[b.key] || 0;
       return '<td>' + (n ? '<button class="n" aria-pressed="false" data-g="' + esc(g.key) +
-        '" data-b="' + esc(b.key) + '">' + nf(n) + '</button>' : '0') + '</td><td>' +
+        '" data-t="' + kind + '" data-k="' + esc(b.key) + '">' + nf(n) + '</button>' : '0') + '</td><td>' +
         (g.plants ? (n / g.plants * 100).toFixed(1) + '%' : '-') + '</td>';
     }).join('') + '</tr>';
   });
-  $('matrix').innerHTML = h;
-  $('rest').textContent = nf(data.under_7_days) + ' more plants have fewer than 7 days ' +
-    'of data, so they are not analysed yet.';
-  $('reportcard').hidden = false;
-  document.querySelectorAll('button.n').forEach(b => {
-    b.onclick = () => show(b);
-    if (picked && b.dataset.g === picked.g && b.dataset.b === picked.b) show(b);
-  });
+  $(kind).innerHTML = h;
 }
+
+const COLS = {
+  scores: [['Score', p => p.score == null ? '-' : num(p.score * 100, 0, '%')],
+           ['Sun peak hours', p => num(p.best_sunpeak, 2)],
+           ['Best day', p => esc(date(p.best_day))],
+           ['Best day kWh', p => num(p.best_day_kwh, 2)],
+           ['System kWp', p => num(p.kwp, 2)],
+           ['Last day with generation', p => esc(date(p.last_generation_day))]],
+  bands: [['% of full rating', p => num(p.inverter_pct, 0, '%')],
+          ['Best moment kW', p => num(p.best_moment_kw, 2)],
+          ['Inverter kW', p => num(p.inverter_kw, 1)],
+          ['When', p => esc(p.best_moment_myt || '-')],
+          ['System kWp', p => num(p.kwp, 2)],
+          ['Best-day score', p => p.score == null ? '-' : num(p.score * 100, 0, '%')]],
+};
 
 function show(btn){
   document.querySelectorAll('button.n').forEach(b =>
     b.setAttribute('aria-pressed', String(b === btn)));
-  const {g, b} = btn.dataset;
-  picked = {g, b};
-  const rows = (data.plants || []).filter(p => p.group === g && p.band === b);
+  const {g, t, k} = btn.dataset;
+  picked = {g, t, k};
+  const rows = (data.plants || []).filter(p =>
+    p.group === g && (t === 'bands' ? p.band : p.status) === k);
+  if (t === 'scores') rows.sort((x, y) => (x.score ?? 99) - (y.score ?? 99));
+  const cols = COLS[t];
   const label = (list, key) => ((list || []).find(x => x.key === key) || {}).label || key;
-  $('listtitle').textContent = label(data.bands, b) + ', ' + label(data.groups, g) +
-    ': ' + btn.textContent;
+  $('listtitle').textContent = label(data[t], k) + ' (' + label(data.groups, g) +
+    '): ' + btn.textContent;
   $('login').hidden = !data.names_locked;
   $('list').hidden = !!data.names_locked;
-  $('list').innerHTML = '<tr><th scope="col">Customer</th><th scope="col">% of rating</th>' +
-    '<th scope="col">Best kW</th><th scope="col">Inverter kW</th>' +
-    '<th scope="col">Best moment</th><th scope="col">System kWp</th>' +
-    '<th scope="col">Days of data</th><th scope="col">Status</th></tr>' +
+  $('list').innerHTML = '<tr><th scope="col">Customer</th>' +
+    cols.map(c => '<th scope="col">' + c[0] + '</th>').join('') +
+    '<th scope="col">Days of data</th></tr>' +
     rows.map(p => '<tr><td>' + esc(p.customer_name || p.plant_name || p.plant_uid) +
-      (p.customer_name ? '' : ' <span class="dim">(not linked)</span>') + '</td><td>' +
-      num(p.inverter_pct, 0, '%') + '</td><td>' + num(p.best_moment_kw, 2) + '</td><td>' +
-      num(p.inverter_kw, 1) + '</td><td>' + esc(p.best_moment_myt || '-') + '</td><td>' +
-      num(p.kwp, 2) + '</td><td>' + nf(p.days_with_data) + '</td><td>' +
-      esc(String(p.status || '-').replace(/_/g, ' ').toLowerCase()) + '</td></tr>').join('');
+      (p.customer_name ? '' : ' <span class="dim">(not linked)</span>') + '</td>' +
+      cols.map(c => '<td>' + c[1](p) + '</td>').join('') +
+      '<td>' + nf(p.days_with_data) + '</td></tr>').join('');
   $('listcard').hidden = false;
   $('listtitle').focus({preventScroll: true});
   $('listcard').scrollIntoView({behavior: matchMedia('(prefers-reduced-motion: reduce)').matches

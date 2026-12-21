@@ -158,8 +158,8 @@ the result, so a monitoring app reads two of our own tables and nothing else:
   `NO_SYSTEM_SIZE`
 
 **Daily report:** open `/monitor`. Up to yesterday, never today, it groups plants by
-days of data (30 or more, 7 to 29) and by how close their best moment came to the
-inverter's rating. `GET /monitor/report` is the same as JSON. The totals
+days of data (30 or more, 7 to 29), then by best-day score and by how close their
+best moment came to the inverter's rating. The page explains both calculations. `GET /monitor/report` is the same as JSON. The totals
 are open; the plant lists, which hold customer names, need the trigger token.
 
 `GET /monitor/plants[?status=LOW]` returns the saved rows, worst first.

@@ -2,6 +2,8 @@ import datetime as dt
 import unittest
 from unittest.mock import patch
 
+from monitor_page import PAGE
+
 import main
 import monitor
 
@@ -139,7 +141,16 @@ class DailyReportTests(unittest.TestCase):
         self.assertEqual([(g["plants"], g["customers"], g["bands"]["90"]) for g in r["groups"]],
                          [(2, 1, 2), (2, 1, 2)])
         self.assertEqual((r["under_7_days"], len(r["plants"])), (2, 4))
+        for g in r["groups"]:
+            self.assertEqual(sum(g["scores"].values()), g["plants"])
         self.assertEqual((r["period_start"], r["period_end"]), ("2026-11-21", "2026-12-20"))
+
+    def test_page_states_the_rule_the_code_uses(self):
+        self.assertIn("&divide; 3.3, our standard", PAGE)
+        self.assertIn(f"{monitor.STANDARD_SUNPEAK * monitor.LOW_BELOW:.3f} sun peak", PAGE)
+        self.assertEqual((monitor.STANDARD_SUNPEAK, monitor.LOW_BELOW, monitor.WINDOW_DAYS),
+                         (3.3, 0.95, 30))
+        self.assertEqual({k for k, _ in monitor.SCORE_LABELS}, set(monitor.STATUSES))
 
     def test_no_saved_rows_yet_still_gives_a_report(self):
         with patch.object(monitor, "report", return_value={"plants": []}):
