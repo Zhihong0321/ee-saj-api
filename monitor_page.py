@@ -36,6 +36,9 @@ PAGE = r"""<!doctype html>
 
   header{background:var(--sun);color:var(--on-sun);padding:18px 0 16px}
   header h1{font-size:16px;font-weight:500;margin:0}
+  header .q{color:var(--on-sun);margin:-10px 0}
+  header .q::before{border-color:currentColor;color:inherit}
+  header .q:hover::before{background:var(--on-sun);color:var(--sun)}
   #day{font-size:clamp(30px,8.6vw,46px);line-height:1.1;font-weight:700;margin:2px 0 4px}
   #period{font-size:15px;margin:0}
 
@@ -169,7 +172,7 @@ PAGE = r"""<!doctype html>
 </head>
 <body>
 <header><div class="in">
-  <h1>Daily solar report</h1>
+  <div class="head"><h1>Daily solar report</h1><button class="q" data-help="about" aria-label="What this report checks"></button></div>
   <div id="day">Loading&hellip;</div>
   <p id="period">&nbsp;</p>
 </div></header>
@@ -243,6 +246,39 @@ PAGE = r"""<!doctype html>
   <div class="pad" id="helpbody"></div>
 </dialog>
 
+<template id="h-about" data-title="What this report checks">
+  <h3>Problems it can detect</h3>
+  <ul>
+    <li><b>Stopped inverter:</b> off, tripped, faulty or offline</li>
+    <li><b>One dead inverter</b> in a plant that has several</li>
+    <li><b>Output drop</b> of 30% or more below its own normal</li>
+    <li><b>Failed string:</b> which string, and from which day</li>
+    <li><b>Early drop</b> in the last 7 days, before it is confirmed</li>
+    <li><b>Unstable inverter:</b> trips on and off, or loses connection</li>
+    <li><b>System that never delivered</b> what its size should give</li>
+    <li><b>Wrong record:</b> system size on the invoice, or an inverter missing from SAJ</li>
+    <li><b>New plant</b> that has not started sending data</li>
+  </ul>
+  <h3>Data it checks</h3>
+  <ul>
+    <li><b>Daily kWh</b> of every inverter (SAJ)</li>
+    <li><b>Power reading</b> about every 5 minutes, in kW (SAJ)</li>
+    <li><b>Power of each string</b>, in W (SAJ)</li>
+    <li><b>Inverter model and rated kW</b> (SAJ)</li>
+    <li><b>System size</b>: panel quantity &times; panel wattage (paid invoice)</li>
+  </ul>
+  <h3>What it measures</h3>
+  <ul>
+    <li><b>Its own normal:</b> typical kWh a day, from 90 days of history</li>
+    <li><b>Fleet output:</b> how all plants did that day, which shows the weather</li>
+    <li><b>Gap from normal, in %,</b> after removing the weather</li>
+    <li><b>Each string's share</b> of its inverter's power, in %</li>
+    <li><b>Days with no output</b> in the last 3 and 7 days</li>
+    <li><b>Best day,</b> in sun peak hours, against our 3.3 standard</li>
+    <li><b>Best moment:</b> highest kW against the inverter's rating</li>
+  </ul>
+  <p>The [?] beside each section explains how that check works.</p>
+</template>
 <template id="h-health" data-title="How a health problem is found">
   <p>Output depends on the weather, so there is no fixed target. The check asks one question: <b>did this inverter fall behind while the other plants did not?</b></p>
   <ol>
