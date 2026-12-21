@@ -120,6 +120,31 @@ class MomentTests(unittest.TestCase):
                          ["2026-11-21T00:00:00+08:00", "2026-12-21T00:00:00+08:00"])
 
 
+class DailyReportTests(unittest.TestCase):
+    def test_bands_split_on_their_edges(self):
+        for kw, band in ((11, "full"), (10, "full"), (9.99, "90"), (9, "90"), (8.99, "80"),
+                         (8, "80"), (7.99, "70"), (7, "70"), (6.99, "below_70"), (0.1, "below_70")):
+            with self.subTest(kw=kw):
+                self.assertEqual(monitor.rating_band({"inverter_kw": 10, "best_moment_kw": kw})[0], band)
+        self.assertEqual(monitor.rating_band({"best_moment_kw": 5})[0], "not_recorded")
+        self.assertEqual(monitor.rating_band({"inverter_kw": 10})[0], "no_readings")
+
+    def test_every_plant_is_counted_once(self):
+        plants = [{"plant_uid": str(n), "days_with_data": n, "customer_id": c, "inverter_kw": 10,
+                   "best_moment_kw": 9, "as_of": "2026-12-20"}
+                  for n, c in ((300, "C1"), (30, "C1"), (29, None), (7, "C2"), (6, "C3"), (None, "C4"))]
+        with patch.object(monitor, "report", return_value={"plants": plants}):
+            r = monitor.daily_report()
+        self.assertEqual([(g["plants"], g["customers"], g["bands"]["90"]) for g in r["groups"]],
+                         [(2, 1, 2), (2, 1, 2)])
+        self.assertEqual((r["under_7_days"], len(r["plants"])), (2, 4))
+        self.assertEqual((r["period_start"], r["period_end"]), ("2026-11-21", "2026-12-20"))
+
+    def test_no_saved_rows_yet_still_gives_a_report(self):
+        with patch.object(monitor, "report", return_value={"plants": []}):
+            self.assertEqual(monitor.daily_report()["groups"][0]["plants"], 0)
+
+
 class RefreshTests(unittest.TestCase):
     def test_moment_failure_keeps_the_scores(self):
         with (patch.object(monitor, "ensure_schema"),

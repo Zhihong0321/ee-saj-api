@@ -53,6 +53,7 @@ import monitor
 import portal_daily
 import sync_new_customer
 from backfill_page import PAGE as BACKFILL_PAGE
+from monitor_page import PAGE as MONITOR_PAGE
 from fast_sync_page import PAGE as FAST_SYNC_PAGE
 from accounts_page import PAGE as ACCOUNTS_PAGE
 from saj_api import SajClient, SajError
@@ -123,7 +124,7 @@ def health():
         "protected": bool(TRIGGER_TOKEN),
         "visit_fresh_seconds": VISIT_FRESH_SECONDS,
         "r2_image_mirror": r2.enabled(),
-        "pages": {"fast_sync": "/fast", "backfill": "/backfill",
+        "pages": {"daily_report": "/monitor", "fast_sync": "/fast", "backfill": "/backfill",
                   "accounts": "/accounts", "agent": "/agent", "api_docs": "/docs",
                   "sync_new_customer": "/sync/customer/new"},
         "time": dt.datetime.utcnow().isoformat() + "Z",
@@ -816,6 +817,23 @@ def maintenance_retention_status():
 
 
 # ---- monitoring: saved size, score and status per plant -------------------
+@app.get("/monitor", response_class=HTMLResponse)
+def monitor_page():
+    """Browser page for the daily report."""
+    return HTMLResponse(MONITOR_PAGE)
+
+
+@app.get("/monitor/report")
+def monitor_report(token: str | None = Query(None),
+                   x_trigger_token: str | None = Header(None)):
+    """Daily report: plants by days of data and best output vs inverter rating."""
+    _check_auth(token or x_trigger_token)
+    try:
+        return monitor.daily_report()
+    except Exception as e:  # noqa: BLE001
+        raise HTTPException(500, str(e))
+
+
 @app.get("/monitor/plants")
 def monitor_plants(
     status: str | None = Query(None, description="PROBLEM | LOW | OK | NO_SYSTEM_SIZE | "

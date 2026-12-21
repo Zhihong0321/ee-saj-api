@@ -253,8 +253,8 @@ def moment_row(uid: str, kwp, moment: dict, inverter_kw) -> tuple:
     Reaching the inverter's rating explains a low share of system size: the panels
     could give more but the inverter could not. SAJ units run to about 110%.
     """
-    kw, kwp, inverter_kw = _num(moment.get("w")) / 1000, _num(kwp), _num(inverter_kw)
-    return (uid, moment.get("at") if kw else None, round(kw, 2) if kw else None,
+    kw, kwp, inverter_kw = round(_num(moment.get("w")) / 1000, 2), _num(kwp), _num(inverter_kw)
+    return (uid, moment.get("at") if kw else None, kw or None,
             round(kw / kwp * 100, 1) if kw and kwp else None, inverter_kw or None,
             kw >= inverter_kw if kw and inverter_kw else None)
 
@@ -355,3 +355,61 @@ def report(status: str | None = None) -> dict:
                      "problem_after_days": PROBLEM_DAYS},
             "last_refresh": last_refresh,
             "counts": counts, "count": len(rows), "plants": rows}
+
+
+# ---- daily report ---------------------------------------------------------
+GROUPS = (("30_plus", "30 days of data or more", 30), ("7_to_29", "7 to 29 days of data", 7))
+BANDS = (("full", "Reached full rating (100% or more)", 100),
+         ("90", "Reached 90 to 99%", 90),
+         ("80", "Reached 80 to 89%", 80),
+         ("70", "Reached 70 to 79%", 70),
+         ("below_70", "Below 70%", 0))
+NOT_RECORDED = ("not_recorded", "Inverter rating not recorded")
+NO_READINGS = ("no_readings", "No readings in the last 30 days")
+
+
+def rating_band(plant: dict) -> tuple[str, float | None]:
+    """Which band a plant's best moment falls in. -> (band, % of inverter rating)"""
+    rated, best = _num(plant.get("inverter_kw")), _num(plant.get("best_moment_kw"))
+    if not rated:
+        return NOT_RECORDED[0], None
+    if not best:
+        return NO_READINGS[0], None
+    pct = best / rated * 100
+    return next(key for key, _, floor in BANDS if pct >= floor), round(pct, 1)
+
+
+def daily_report() -> dict:
+    """Plants grouped by days of data, then by how near the inverter's rating they got.
+
+    Runs up to the last day the fleet reported, never today: today is unfinished.
+    """
+    plants = report()["plants"]
+    groups = {key: {"key": key, "label": label, "plants": 0, "customers": set(),
+                    "bands": {k: 0 for k, *_ in (*BANDS, NOT_RECORDED, NO_READINGS)}}
+              for key, label, _ in GROUPS}
+    out, too_new = [], 0
+    for p in plants:
+        have = p.get("days_with_data") or 0
+        key = next((k for k, _, floor in GROUPS if have >= floor), None)
+        if key is None:
+            too_new += 1
+            continue
+        band, pct = rating_band(p)
+        g = groups[key]
+        g["plants"] += 1
+        g["bands"][band] += 1
+        if p.get("customer_id"):
+            g["customers"].add(p["customer_id"])
+        out.append({**p, "group": key, "band": band, "inverter_pct": pct})
+    out.sort(key=lambda p: (p["inverter_pct"] is None, p["inverter_pct"] or 0))
+    end = max((d for d in (_day(p.get("as_of")) for p in plants) if d), default=None)
+    return {
+        "period_start": str(end - dt.timedelta(days=WINDOW_DAYS - 1)) if end else None,
+        "period_end": str(end) if end else None,
+        "groups": [{**g, "customers": len(g["customers"])} for g in groups.values()],
+        "bands": [{"key": k, "label": label} for k, label, *_ in
+                  (*BANDS, NOT_RECORDED, NO_READINGS)],
+        "under_7_days": too_new,
+        "plants": out,
+    }

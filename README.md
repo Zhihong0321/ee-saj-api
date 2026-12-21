@@ -157,6 +157,10 @@ the result, so a monitoring app reads two of our own tables and nothing else:
 - not scored, with the reason: `NOT_ENOUGH_DATA` (14 days or fewer), `NOT_LINKED`,
   `NO_SYSTEM_SIZE`
 
+**Daily report:** open `/monitor`. Up to yesterday, never today, it groups plants by
+days of data (30 or more, 7 to 29) and by how close their best moment came to the
+inverter's rating. `GET /monitor/report` is the same as JSON.
+
 `GET /monitor/plants[?status=LOW]` returns the saved rows, worst first.
 `POST /monitor/refresh` recalculates in the background; `last_refresh` in the
 first shows the outcome. Both need the trigger token.
