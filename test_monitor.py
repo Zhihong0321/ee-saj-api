@@ -209,6 +209,20 @@ class PlantDetailTests(unittest.TestCase):
                 main.monitor_plant("P1", token=None, x_trigger_token="wrong")
 
 
+class GuideTests(unittest.TestCase):
+    def test_guide_is_served_and_states_the_current_limits(self):
+        page = main.monitor_guide().body.decode("utf-8")
+        near, fleet = (f"{round(x * 100)}%" for x in (monitor.health.DROP_NEARBY, monitor.health.DROP))
+        self.assertIn(f"from {near} with nearby plants to compare, {fleet} without", page)
+        self.assertIn(f"低 {near} 或以上（附近没有足够电站时为 {fleet}）", page)
+        self.assertIn(f"at least {monitor.health.MIN_NEIGHBOURS} plants to compare", page)
+        self.assertIn('href="/monitor/guide"', PAGE)
+
+    def test_missing_guide_file_does_not_raise(self):
+        with patch.object(main.os.path, "abspath", return_value="/nowhere/main.py"):
+            self.assertEqual(main.monitor_guide().status_code, 503)
+
+
 class ReportAccessTests(unittest.TestCase):
     def test_totals_are_open_and_names_need_the_token(self):
         report = {"groups": [{"plants": 3}], "plants": [{"customer_name": "Ah Seng"}]}

@@ -125,7 +125,7 @@ def health():
         "protected": bool(TRIGGER_TOKEN),
         "visit_fresh_seconds": VISIT_FRESH_SECONDS,
         "r2_image_mirror": r2.enabled(),
-        "pages": {"daily_report": "/monitor", "fast_sync": "/fast", "backfill": "/backfill",
+        "pages": {"daily_report": "/monitor", "guide": "/monitor/guide", "fast_sync": "/fast", "backfill": "/backfill",
                   "accounts": "/accounts", "agent": "/agent", "api_docs": "/docs",
                   "sync_new_customer": "/sync/customer/new"},
         "time": dt.datetime.utcnow().isoformat() + "Z",
@@ -824,6 +824,19 @@ def maintenance_retention_status():
 def monitor_page():
     """Browser page for the daily report."""
     return HTMLResponse(MONITOR_PAGE)
+
+
+@app.get("/monitor/guide", response_class=HTMLResponse)
+def monitor_guide():
+    """How the monitoring works, with pictures, in English and Chinese."""
+    try:
+        with open(os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                               "monitor_guide.html"), encoding="utf-8") as f:
+            return HTMLResponse(f.read())
+    except OSError as e:
+        print(f"[monitor] guide not readable: {e}", flush=True)
+        return HTMLResponse("<p>The guide file is missing from this deployment. "
+                            '<a href="/monitor">Back to the report</a></p>', 503)
 
 
 @app.get("/monitor/report")

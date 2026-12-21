@@ -1,0 +1,244 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Solar health monitoring explained</title>
+<meta name="claude:search" content="An illustrated explainer of how a solar fleet's health monitoring works: removing the weather by comparing with nearby plants, comparing each inverter with its own normal, and checking strings. It opens with a point list of the problems detected, the data checked and what is measured. The reader follows one real failed string, tries faults in a small simulator, and sees which problems can and cannot be surfaced. Bright yellow and white page with charts, in English and Simplified Chinese (太阳能监控说明).">
+<link href="https://fonts.googleapis.com/css2?family=Archivo:wght@400;600;800&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#14130d);--ink:light-dark(#1a1810,#f6f1dc);--soft:light-dark(#5c5742,#bdb594);
+--sun:light-dark(#ffd426,#ffd426);--on:#1a1810;--pale:light-dark(#fff6cf,#25220f);--line:light-dark(#e2d9ae,#403b20);
+--blue:light-dark(#1456c8,#7fb0ff);--red:light-dark(#d1210f,#ff7a66);--none:light-dark(#d9d2b4,#4a4529)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.55 Archivo,"PingFang SC","Microsoft YaHei","Noto Sans SC",system-ui,sans-serif;overflow-x:clip}
+.band{padding:clamp(32px,5vw,68px) max(5vw,16px)}
+.in{max-width:1160px;margin:auto}
+h1{font-size:clamp(32px,5vw,52px);line-height:1.05;font-weight:800;margin:0 0 14px;max-width:24ch}
+h2{font-size:clamp(26px,3.4vw,36px);line-height:1.1;font-weight:800;margin:0 0 12px;max-width:26ch}
+h3{font-size:19px;line-height:1.25;margin:0 0 6px}
+p{margin:0 0 12px;max-width:66ch}ul{margin:0;padding-left:20px;max-width:66ch}li{margin:5px 0}
+.soft{color:var(--soft)}.small{font-size:14px}
+.lang{display:flex;justify-content:flex-end;margin:-14px 0 14px}.lang button{font:600 16px Archivo,"PingFang SC","Microsoft YaHei","Noto Sans SC",sans-serif;min-height:44px;padding:0 16px;border:2px solid #1a1810;background:none;color:#1a1810;cursor:pointer}.lang a{margin-right:auto;font-weight:600;color:#1a1810;padding:10px 0}[hidden]{display:none!important}.lang button+button{border-left:0}.lang [aria-pressed=true]{background:#1a1810;color:#ffd426}
+:lang(zh) h1{max-width:20em;line-height:1.2}:lang(zh) h2{line-height:1.25}:lang(zh) h1 span,:lang(zh) h2 span{display:inline-block}
+.sun{background:var(--sun);color:var(--on);--ink:#1a1810;--soft:#4d4726;--blue:#0b46ad;--red:#c01806;--line:#c9a200;--none:#d8ae00}
+.pale{background:var(--pale)}
+svg{display:block;width:100%}svg text{font:600 13px Archivo,"PingFang SC","Microsoft YaHei","Noto Sans SC",sans-serif;fill:var(--ink)}svg .on{fill:#fff;paint-order:stroke;stroke-width:7px;stroke-linejoin:round}
+figure{margin:22px 0 0}figcaption{font-size:14px;color:var(--soft);margin-top:10px;max-width:80ch}
+.steps{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:26px;margin-top:26px}
+.steps b.n{display:block;font-size:clamp(34px,4.4vw,50px);line-height:1;font-weight:800;margin:10px 0 8px}
+.steps p{font-size:16px}
+.bar{height:14px;background:var(--none);display:flex;margin-top:4px}.bar i{display:block;background:var(--blue)}.bar i.r{background:var(--red)}
+.sim{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,7fr);gap:clamp(24px,4vw,56px);margin-top:22px;align-items:start}
+fieldset{border:0;padding:0;margin:0 0 20px}legend,label.h{font-weight:600;padding:0;margin-bottom:8px;display:block}
+.opt{display:flex;align-items:center;gap:10px;min-height:44px;padding:6px 12px;border:1px solid var(--line);margin-bottom:-1px;cursor:pointer}
+.opt:has(:checked){background:var(--sun);color:#1a1810}.opt input{accent-color:#1a1810;width:18px;height:18px;flex:none;margin:0}
+input[type=range]{width:100%;height:44px;accent-color:var(--blue)}
+:focus-visible{outline:3px solid var(--blue);outline-offset:2px}
+.row{display:grid;grid-template-columns:minmax(0,11em) minmax(0,1fr) 5.4em;gap:12px;align-items:center;margin:10px 0;font-size:16px}
+.row .bar{margin:0;height:24px}.row b{text-align:right;font-variant-numeric:tabular-nums}
+#verdict{margin-top:20px;padding:18px 20px;background:var(--pale)}#verdict h3{font-size:24px}#verdict.bad{background:var(--red);color:light-dark(#fff,#1a0503)}#verdict p{margin:0}
+.flow{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:34px;margin-top:26px}
+.flow>div{position:relative;padding-top:14px;border-top:6px solid var(--ink)}
+.flow>div:not(:last-child)::after{content:"";position:absolute;right:-26px;top:-11px;border:8px solid transparent;border-left-color:var(--ink)}
+.flow p{font-size:16px}
+.case{display:grid;grid-template-columns:minmax(0,300px) minmax(0,1fr) minmax(0,1fr);gap:clamp(18px,3vw,40px);padding:26px 0;border-top:1px solid var(--line)}
+.case p{font-size:16px}.case .cnt{font-size:15px;color:var(--soft)}
+.sp{display:flex;align-items:flex-end;gap:3px;height:84px;border-bottom:2px solid var(--ink);position:relative}
+.sp i{flex:1;background:var(--blue);min-height:2px}.sp i.r{background:var(--red)}
+.st{display:flex;gap:3px;height:84px}.st span{flex:1;display:flex;flex-direction:column}.st i{display:block}
+.two{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:clamp(24px,4vw,60px);margin-top:22px}
+.sum{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:clamp(24px,3.5vw,48px);margin-top:20px}.sum h3{font-size:20px;padding-bottom:8px;border-bottom:3px solid var(--ink);margin-bottom:10px}.sum li{font-size:16px;margin:9px 0}
+.big{font-size:clamp(34px,5vw,54px);font-weight:800;line-height:1}
+dl{margin:20px 0 0;display:grid;grid-template-columns:minmax(0,15em) minmax(0,1fr)}
+dt,dd{margin:0;padding:13px 0;border-top:1px solid var(--line)}dt{font-weight:600;padding-right:18px}
+a{color:inherit;text-underline-offset:3px}
+@media(max-width:860px){.sum{grid-template-columns:minmax(0,1fr);gap:28px}.steps,.flow{grid-template-columns:repeat(2,minmax(0,1fr))}.flow>div::after{display:none}.sim,.two{grid-template-columns:minmax(0,1fr)}.case{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}.case>div:first-child{grid-column:1/-1;max-width:420px}}
+@media(max-width:600px){
+body{font-size:16px}.band{padding:34px 16px}h1{font-size:33px}h2{font-size:26px}
+.steps,.flow,.case,dl{grid-template-columns:minmax(0,1fr)}
+.steps{gap:0;margin-top:14px}.steps>div{display:grid;grid-template-columns:minmax(0,1fr) auto;column-gap:14px;align-items:baseline;padding:16px 0;border-top:1px solid var(--line)}
+.steps h3{margin:0}.steps b.n{font-size:28px;margin:0;grid-column:2;grid-row:1}.steps .bar,.steps p{grid-column:1/-1}.steps .bar{margin:10px 0 8px}.steps p{margin:0}
+.flow{gap:0;margin:20px 0 0 8px}.flow>div{border-top:0;border-left:4px solid var(--ink);padding:0 0 22px 22px}.flow>div:last-child{border-color:transparent;padding-bottom:0}
+.flow>div::before{content:"";position:absolute;left:-11px;top:3px;width:18px;height:18px;border-radius:50%;background:var(--sun);border:4px solid var(--ink)}.flow p{margin:0}
+.sim{display:flex;flex-direction:column;gap:0}.sim>div{width:100%}
+fieldset{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin-bottom:14px}legend{margin-bottom:8px}.opt{margin:0;min-height:56px;line-height:1.25;font-size:15px;padding:8px 10px}
+#res{display:flex;flex-direction:column}#verdict{order:-1;margin:0 0 12px;padding:14px 16px;min-height:142px}#verdict h3{font-size:20px}
+.row{grid-template-columns:minmax(0,1fr) auto;gap:4px 12px;margin:9px 0;font-size:15px}.row .bar{grid-column:1/-1;grid-row:2;height:14px}
+.case{gap:12px;padding:24px 0}.case>div:first-child{max-width:none}.case p{margin-bottom:8px}.sp,.st{height:96px}.case h3{font-size:21px}
+.two{gap:30px}dl{margin-top:12px}dt{padding-bottom:2px}dd{border:0;padding-top:0}
+.small a{display:inline-block;padding:10px 0}}
+</style></head><body>
+
+<section class="band sun"><div class="in">
+<div class="lang" role="group" aria-label="Language / 语言"><a id="back" href="/monitor" data-zh="返回每日报告" hidden>Back to the report</a><button id="l-en" lang="en">English</button><button id="l-zh" lang="zh-Hans">中文</button></div>
+<h1 data-zh="监控系统|如何找出|“生病”的|太阳能系统">How the monitoring finds a sick solar system</h1>
+<p data-zh="它不会问“这个电站今天发电够不够？”，因为一下雨，每个电站看起来都有问题。它问的是：<b>附近的电站都正常，是不是只有这台逆变器落后了？</b>">It never asks &ldquo;did this plant make enough today?&rdquo;, because rain would make every plant look sick. It asks: <b>did this inverter fall behind while the plants around it did not?</b></p>
+<figure><svg id="hero" height="330" role="img" aria-label="Daily kWh of one real plant from 21 November to 20 December. Actual output follows expected output until 2 December, then stays at about half of it."></svg>
+<figcaption data-zh="这是我们管理的一个真实电站。黑线是根据它自己的历史和附近电站当天的表现，每天应该发的电量；柱子是实际发电量。12 月 2 日至 20 日，它比应发电量少了约 360 kWh。">A real plant from the fleet. The dark line is what it should make each day, given its own history and how nearby plants did. The bars are what it made. From 2 to 20 December it made about 360 kWh less than expected.</figcaption></figure>
+</div></section>
+
+<section class="band pale" id="summary"><div class="in">
+<h2 data-zh="一页看懂">In summary</h2>
+<div class="sum">
+<div><h3 data-zh="能发现哪些问题">Problems it can detect</h3><ul>
+<li data-zh="&lt;b&gt;逆变器停机：&lt;/b&gt;关闭、跳闸、故障或断网"><b>Stopped inverter:</b> off, tripped, faulty or offline</li>
+<li data-zh="&lt;b&gt;其中一台坏了：&lt;/b&gt;电站有多台逆变器，也能找出坏的那台"><b>One dead inverter</b> in a plant that has several</li>
+<li data-zh="&lt;b&gt;发电下降：&lt;/b&gt;比自己的正常水平低 20% 或以上（附近没有足够电站时为 30%）"><b>Output drop</b> below its own normal: from 20% with nearby plants to compare, 30% without</li>
+<li data-zh="&lt;b&gt;组串故障：&lt;/b&gt;指出是哪一路、从哪天开始"><b>Failed string:</b> which string, and from which day</li>
+<li data-zh="&lt;b&gt;早期下降：&lt;/b&gt;最近 7 天出现、尚未确认的下降"><b>Early drop</b> in the last 7 days, before it is confirmed</li>
+<li data-zh="&lt;b&gt;运行不稳定：&lt;/b&gt;反复跳闸，或网络时断时续"><b>Unstable inverter:</b> trips on and off, or loses connection</li>
+<li data-zh="&lt;b&gt;从未达标：&lt;/b&gt;发电量一直达不到系统容量应有的水平"><b>System that never delivered</b> what its size should give</li>
+<li data-zh="&lt;b&gt;资料有误：&lt;/b&gt;发票上的容量写错，或有逆变器没有接入 SAJ"><b>Wrong record:</b> system size on the invoice, or an inverter missing from SAJ</li>
+<li data-zh="&lt;b&gt;新电站没有数据：&lt;/b&gt;还没开始传送发电数据"><b>New plant</b> that has not started sending data</li>
+</ul></div>
+<div><h3 data-zh="检查哪些数据">Data it checks</h3><ul>
+<li data-zh="&lt;b&gt;每日发电量（kWh）：&lt;/b&gt;每台逆变器（SAJ）"><b>Daily kWh</b> of every inverter (SAJ)</li>
+<li data-zh="&lt;b&gt;功率读数（kW）：&lt;/b&gt;约每 5 分钟一次（SAJ）"><b>Power reading</b> about every 5 minutes, in kW (SAJ)</li>
+<li data-zh="&lt;b&gt;每路组串的功率（W）&lt;/b&gt;（SAJ）"><b>Power of each string</b>, in W (SAJ)</li>
+<li data-zh="&lt;b&gt;逆变器型号和额定功率（kW）&lt;/b&gt;（SAJ）"><b>Inverter model and rated kW</b> (SAJ)</li>
+<li data-zh="&lt;b&gt;系统容量：&lt;/b&gt;太阳能板数量 × 单块功率（已付款发票）"><b>System size</b>: panel quantity × panel wattage (paid invoice)</li>
+<li data-zh="&lt;b&gt;邮编：&lt;/b&gt;用来找出附近的电站（客户及 SEDA 资料）"><b>Postcode</b> of each plant, to find its neighbours (customer and SEDA records)</li>
+</ul></div>
+<div><h3 data-zh="测量和计算什么">What it measures</h3><ul>
+<li data-zh="&lt;b&gt;自己的正常水平：&lt;/b&gt;根据 90 天历史，平常一天的 kWh"><b>Its own normal:</b> typical kWh a day, from 90 days of history</li>
+<li data-zh="&lt;b&gt;附近电站的表现：&lt;/b&gt;反映当地当天的天气"><b>Nearby output:</b> how plants around it did that day, which shows the local weather</li>
+<li data-zh="&lt;b&gt;与正常水平的差距（%）：&lt;/b&gt;已排除天气影响"><b>Gap from normal, in %,</b> after removing the weather</li>
+<li data-zh="&lt;b&gt;每路组串的占比（%）：&lt;/b&gt;占该逆变器功率的比例"><b>Each string's share</b> of its inverter's power, in %</li>
+<li data-zh="&lt;b&gt;没有发电的天数：&lt;/b&gt;最近 3 天和 7 天"><b>Days with no output</b> in the last 3 and 7 days</li>
+<li data-zh="&lt;b&gt;最佳单日：&lt;/b&gt;峰值日照小时，对照我们的 3.3 标准"><b>Best day,</b> in sun peak hours, against our 3.3 standard</li>
+<li data-zh="&lt;b&gt;最佳瞬间：&lt;/b&gt;最高功率（kW），对照逆变器额定功率"><b>Best moment:</b> highest kW against the inverter's rating</li>
+</ul></div>
+</div></div></section>
+
+<section class="band"><div class="in">
+<h2 data-zh="用附近电站的表现，|排除天气影响">The weather is removed by asking the neighbours</h2>
+<p data-zh="12 月 17 日是多云天。下面是系统如何判断同一个电站当天的表现。">17 December was a cloudy day. Here is how that day was judged for the same plant.</p>
+<div class="steps">
+<div><h3 data-zh="它自己的正常水平">Its own normal</h3><b class="n">45.4 kWh</b><div class="bar"><i style="width:100%"></i></div><p data-zh="取最近两周之前的 90 天，看它平常一天发多少电。">Its typical day over the 90 days before the last two weeks.</p></div>
+<div><h3 data-zh="附近电站当天表现">Nearby plants that day</h3><b class="n">54%</b><div class="bar"><i style="width:54%"></i></div><p data-zh="同一邮编 86000 的其他电站只发了正常水平的 54%。这就是当地天气的影响。">The other plants in postcode 86000 made 54% of their normal. That is the local weather.</p></div>
+<div><h3 data-zh="所以应该发">So we expect</h3><b class="n">24.6 kWh</b><div class="bar"><i style="width:54%"></i></div><p data-zh="45.4 kWh 乘以 54%。当天只发这么多，也算健康。">45.4 kWh on a 54% day. Making this little would have been healthy.</p></div>
+<div><h3 data-zh="实际发了">It made</h3><b class="n">12.4 kWh</b><div class="bar"><i class="r" style="width:27%"></i></div><p data-zh="只有应发电量的一半，而附近电站当天的天气一样差。">Only half of what was expected, on a day when its neighbours had the same rain.</p></div>
+</div></div></section>
+
+<section class="band pale"><div class="in">
+<h2 data-zh="动手试试：|先改天气，|再制造一个故障">Try it: change the weather, then break something</h2>
+<p data-zh="拖动天气，发电量会变，但判断结果不会变。只有故障才会改变结果。">The weather slider moves the kWh but never the verdict. Only a fault does.</p>
+<div class="sim"><div>
+<label class="h" for="wx"><span data-zh="今天天气：">Weather today: </span><span id="wxv"></span></label>
+<input type="range" id="wx" min="20" max="120" step="5" value="60">
+<fieldset><legend data-zh="这台逆变器出了什么问题？">What is wrong with this inverter?</legend>
+<label class="opt"><input type="radio" name="f" id="f0" value="ok"> <span data-zh="没有问题">Nothing</span></label>
+<label class="opt"><input type="radio" name="f" id="f1" value="string" checked> <span data-zh="两路组串中有一路故障">One of its two strings has failed</span></label>
+<label class="opt"><input type="radio" name="f" id="f2" value="shade"> <span data-zh="整个屋顶出现新的遮挡">New shade over the whole roof</span></label>
+<label class="opt"><input type="radio" name="f" id="f3" value="off"> <span data-zh="逆变器已关闭">Inverter is off</span></label></fieldset>
+</div><div id="res" aria-live="polite"><div id="out"></div><div id="verdict"></div>
+<p class="small soft" style="margin-top:12px" data-zh="简化示例：假设正常每天发 40 kWh，而且故障已经持续两周。">Simplified example: normal is 40 kWh a day, and the fault is assumed to have lasted two weeks.</p></div></div>
+</div></section>
+
+<section class="band"><div class="in">
+<h2 data-zh="每天晚上系统做什么">What happens every night</h2>
+<div class="flow">
+<div><h3 data-zh="收集数据">Collect</h3><p data-zh="午夜过后，从 SAJ 把每台逆变器的数据存入我们自己的数据库，包括每路组串的功率。">After midnight, readings for every inverter are pulled from SAJ into our own database, including the power of each string input.</p></div>
+<div><h3 data-zh="逐台检查">Check each inverter</h3><p data-zh="每台逆变器单独判断。一个电站有四台，坏了一台也找得出来。">Every inverter is judged alone. One dead unit in a plant of four is still found.</p></div>
+<div><h3 data-zh="查看内部">Look inside</h3><p data-zh="比较每路组串现在和平常所占的功率比例，指出是哪一路出了问题。">Each string's share of its inverter's power is compared with its usual share, to name the one that failed.</p></div>
+<div><h3 data-zh="生成报告">Report</h3><p data-zh="电站以情况最差的那台逆变器为准，并用一句话说明发现了什么、从哪天开始。报告不包括当天的数据。">The plant takes its worst inverter's result, with a sentence saying what was seen and since when. Today is never included.</p></div>
+</div></div></section>
+
+<section class="band"><div class="in">
+<h2 data-zh="它能发现的五种问题">The five problems it can surface</h2>
+<p data-zh="每根柱子代表 14 天中的一天，显示排除天气后相当于正常水平的百分之几。红色表示低于 70%。组串图显示的是功率占比。五个例子都来自真实的逆变器。">Each bar is one day out of 14, as a share of normal with the weather removed. Red is under 70%. The string chart shows shares instead. All five are real inverters.</p>
+<div id="cases" style="margin-top:22px"></div>
+</div></section>
+
+<section class="band sun"><div class="in">
+<h2 data-zh="为什么组串占比|是很有力的证据">Why string shares are such strong evidence</h2>
+<p data-zh="云层会同时影响屋顶上的所有组串，所以无论天气如何，每路组串所占的比例都基本不变。只有某一路自己出了变化，比例才会改变。">Clouds dim every string on a roof together, so each string's share of the power stays put in any weather. It only moves when one string changes.</p>
+<figure><svg id="shares" height="230" role="img" aria-label="Share of power from strings PV1 and PV2 of the same plant. About half each until 1 December, then PV1 is zero and PV2 carries everything."></svg>
+<figcaption data-zh="这就是页面开头的那个电站。12 月 1 日之前，PV1 每天提供约一半的功率，之后变成零。每日发电量和组串占比两项独立检查，都指向同一天。">The same plant as at the top. PV1 gave about half the power every day until 1 December, then nothing. Two separate checks, daily kWh and string share, point to the same date.</figcaption></figure>
+</div></section>
+
+<section class="band"><div class="in">
+<h2 data-zh="另外两项检查，|补上健康检查的盲点">Two extra checks cover what health cannot see</h2>
+<p data-zh="如果电站从第一天起就有问题，和自己比永远是“正常”的。所以这两项检查改为和系统容量比较。">A plant that was wrong from its first day looks &ldquo;normal&rdquo; compared with itself. These checks compare it with its size instead.</p>
+<div class="two">
+<div><h3 data-zh="最佳单日">Best day</h3><p data-zh="取最近 30 天里发电最多的一天，用当天的 kWh 除以系统容量。低于我们 3.3 峰值日照小时标准的 95%，就算偏低。">We take the plant's best day in the last 30 and divide its kWh by the system size. Under 95% of our 3.3 sun peak hour standard is low.</p><p class="big" id="n-low" data-zh="22 个电站偏低">22 plants low</p><p data-zh="可以发现：发票上的容量写错、有逆变器没有接入 SAJ，或系统从一开始就没有达标。">Can surface: a wrong size on the invoice, an inverter missing from SAJ, or a system that never delivered.</p></div>
+<div><h3 data-zh="最佳瞬间">Best moment</h3><p data-zh="取 30 天里最高的一次 5 分钟读数，和逆变器的额定功率比较。">We take the highest 5-minute reading in 30 days and compare it with the inverter's rated power.</p><p class="big" id="n-band" data-zh="14 个电站低于 70%">14 plants under 70%</p><p data-zh="仅供参考。数字偏低，往往只是因为逆变器比太阳能板所需的更大。">For reference only. A low figure often just means the inverter is larger than the panels need.</p></div>
+</div></div></section>
+
+<section class="band pale"><div class="in">
+<h2 data-zh="它无法告诉你的事">What it cannot tell you</h2>
+<dl>
+<dt data-zh="是坏了，还是断网">Dead or just offline</dt><dd data-zh="逆变器断网时，SAJ 收不到任何数据，看起来和坏了一样。所以请先打电话问客户。">If the inverter loses internet, SAJ receives nothing. That looks the same as a dead inverter, so call the customer first.</dd>
+<dt data-zh="小幅下降">Small losses</dt><dd data-zh="下降不到 20% 不会提示（附近电站太少时为 30%）。标准定得更严，会误报许多健康的电站。">A drop under 20% is not flagged (30% where there are too few neighbours). A lower limit would flag many healthy plants.</dd>
+<dt data-zh="缓慢衰减">Slow decline</dt><dd data-zh="灰尘或老化在几个月里慢慢累积，电站自己的“正常水平”也跟着下降，所以看不到突然的变化。">Dirt or ageing over many months moves the plant's own normal down with it, so no step appears.</dd>
+<dt data-zh="附近电站太少">Few neighbours</dt><dd data-zh="同一地区至少要有 6 个电站才能比较。如果不够，或没有邮编，就改为和所有电站比较，这时某个地区连续下雨可能造成误报。">An area needs at least 6 plants to compare. Without that, or without a postcode, a plant is compared with the whole fleet, so days of rain over one town can flag it by mistake.</dd>
+<dt data-zh="新电站">New plants</dt><dd data-zh="逆变器要有 30 天的历史发电记录，系统才知道它的正常水平。">An inverter needs 30 days of generation in its history before its normal is known.</dd>
+<dt data-zh="具体是哪个零件">The exact part</dt><dd data-zh="它能指出是哪台逆变器、哪一路组串、从哪天开始。至于是电缆、接头、保险丝还是太阳能板，需要到现场检查。">It can name the inverter, the string and the date. Whether it is the cable, connector, fuse or panel needs a site visit.</dd>
+</dl></div></section>
+
+<section class="band"><div class="in">
+<h2 data-zh="提示代表“值得检查”，|不代表已经确诊">A flag is a reason to look, not proof</h2>
+<p data-zh="我们用过去几周的数据重新测试过。被标为“发电下降”的，大约三分之一在一周后恢复正常。目前还没有和现场确认过的故障对照，所以每次上门检查的结果都能帮助我们调整标准。">We replayed the check on past weeks. About a third of the &ldquo;Dropped&rdquo; flags had cleared a week later. It has not yet been tested against faults confirmed on site, so every visit result helps tune it.</p>
+<div class="two">
+<div><h3 data-zh="优先处理">Act first on</h3><ul><li data-zh="发电下降，而且有一路组串变成零">A drop where one string went to zero</li><li data-zh="停机超过几天的电站（先打电话问客户）">Plants stopped for more than a few days, after calling the customer</li><li data-zh="持续超过两周的下降">Any drop that has lasted over two weeks</li></ul></div>
+<div><h3 data-zh="先观察">Watch for now</h3><ul><li data-zh="疑似下降：大约一周内会恢复正常，或得到确认">Possible drops, which clear or confirm themselves within about a week</li><li data-zh="附近电站太少，而且所有组串一起下降的情况">Drops where all strings fell together, at plants with few neighbours</li></ul></div>
+</div>
+<p class="small soft" style="margin-top:28px"><span id="n-src" data-zh="数字来自 2026 年 12 月 20 日的报告，涵盖 1,078 个至少有 7 天数据的电站。撰写时，其余电站的组串历史仍在读取，所以“组串故障”的数量还会变化。实时报告（英文）：">Counts are from the report for 20 December 2026, covering 1,078 plants with at least 7 days of data. String history for the rest of the fleet was still loading when this was written, so the &ldquo;String down&rdquo; count will change. Live report: </span><a href="https://ee-saj-api-production.up.railway.app/monitor">ee-saj-api-production.up.railway.app/monitor</a></p>
+</div></section>
+
+<script>{
+const $=i=>document.getElementById(i);let zh=false;const T=(e,z)=>zh?z:e;
+const ex=[37.33,55.56,52.08,57.92,50.95,35.68,38.78,41.36,36.04,27.36,49.93,55.15,54.24,39.32,46.06,44.54,41.06,46.68,41.66,37.65,48.79,47.96,39.36,49.42,49.83,25.54,24.55,50.18,37.83,30.01];
+const kwh=[34.4,55.3,52.6,59.9,51.5,32.5,38.3,37.2,34.1,28.4,48.8,30.8,29.2,23.9,23.1,24.7,26.2,27,20.1,21.6,24.6,27.9,22.8,26.5,28.5,13.7,12.3,28.6,20.3,15.1];
+const pv1=[48,48,51,49,49,47,52,50,50,51,43].concat(Array(19).fill(0)),cut=11;
+const day=i=>{const d=new Date(2026,10,21+i);return zh?(d.getMonth()+1)+'月'+d.getDate()+'日':d.getDate()+' '+['Nov','Dec'][d.getMonth()-10]};
+const ticks=[0,5,11,17,23,29];
+const axis=(X,s,y,w)=>ticks.filter(i=>w>520||[0,11,29].includes(i)).map(i=>`<text x="${i==0?2:i==29?w-2:X(i)+s/2}" y="${y}" text-anchor="${i==0?'start':i==29?'end':'middle'}">${day(i)}</text>`).join('');
+function hero(){const w=$('hero').clientWidth,h=w<520?270:330,b=h-28,t=52,max=62,s=(w-8)/30,X=i=>4+i*s,Y=v=>b-(b-t)*v/max;
+ const line=ex.map((v,i)=>`${i?'L':'M'}${X(i)+s/2} ${Y(v)}`).join('');
+ $('hero').innerHTML=kwh.map((v,i)=>`<rect x="${X(i)+s*.14}" y="${Y(v)}" width="${s*.72}" height="${b-Y(v)}" fill="var(${i<cut?'--blue':'--red'})"/>`).join('')
+ +`<path d="${line}" fill="none" stroke="var(--ink)" stroke-width="3" stroke-linejoin="round"/><line x1="${X(cut)}" x2="${X(cut)}" y1="24" y2="${b}" stroke="var(--ink)" stroke-dasharray="4 4"/>`
+ +`<text x="${X(cut)+8}" y="18">${T('2 Dec: one string stops','12月2日：一路组串停止发电')}</text><text x="${X(cut)+8}" y="${Y(7)}" class="on" stroke="var(--red)">${T('Made about half','只发了约一半')}</text><text x="${X(0)+6}" y="${Y(7)}" class="on" stroke="var(--blue)">${T('Normal','正常')}</text><text x="${X(23)}" y="${Y(ex[23])-12}" text-anchor="middle">${T('Expected','应发电量')}</text>`+axis(X,s,h-6,w);$('hero').setAttribute('height',h)}
+function shares(){const w=$('shares').clientWidth,h=w<520?200:230,b=h-28,s=(w-8)/30,X=i=>4+i*s;
+ $('shares').innerHTML=pv1.map((v,i)=>{const y=b*v/100;return `<rect x="${X(i)+s*.08}" y="0" width="${s*.84}" height="${b-y}" fill="var(--blue)"/><rect x="${X(i)+s*.08}" y="${b-y}" width="${s*.84}" height="${y}" fill="var(--ink)"/>`}).join('')
+ +`<text x="${X(0)+8}" y="${b*.28}" class="on" stroke="var(--blue)">${T('PV2, about half','PV2，约一半')}</text><text x="${X(0)+8}" y="${b*.8}" class="on" stroke="var(--ink)">${T('PV1, about half','PV1，约一半')}</text><text x="${X(cut)+10}" y="${b*.5}" class="on" stroke="var(--blue)">${w<520?T('PV1 gives 0%','PV1 为 0%'):T('PV2 alone. PV1 gives 0%','只剩 PV2，PV1 为 0%')}</text>`+axis(X,s,h-6,w);$('shares').setAttribute('height',h)}
+const draw=()=>{hero();shares()};const ro=new ResizeObserver(draw);ro.observe($('hero'));draw();
+
+const F={ok:[1,.5,['Healthy','健康'],['It moves with its neighbours. Rain or shine, it stays at 100% of its own normal.','它和附近电站同步变化。无论晴雨，都保持在自己正常水平的 100%。']],
+string:[.5,0,['Dropped, and string PV1 is down','发电下降，PV1 组串故障'],['Half its normal for two weeks, and PV1 went from half the power to nothing. Send someone to check that string.','两周来只有正常水平的一半，而且 PV1 从占一半功率变成零。请派人检查这一路组串。']],
+shade:[.6,.5,['Dropped, all strings together','发电下降，所有组串一起下降'],['40% below normal, but the strings still share the power equally. So it is not one failed string: look for shade, dirt or an output limit.','比正常低 40%，但各路组串的比例没变。所以不是某一路坏了，请检查遮挡、灰尘或输出限制。']],
+off:[0,null,['Stopped','停机'],['No output for three days or more. The inverter is off, faulty or offline.','连续三天或以上没有发电。逆变器可能关闭、故障或断网。']]};
+function sim(){const w=+$('wx').value,[k,p,t,d]=F[document.querySelector('[name=f]:checked').value],ex=40*w/100,got=ex*k;
+ $('wxv').textContent=T(w+'% of a normal day'+(w<50?', heavy rain':w<85?', cloudy':w<105?', average':', very sunny'),'平常的 '+w+'%'+(w<50?'，大雨':w<85?'，多云':w<105?'，一般':'，大晴天'));
+ const r=(l,v,m,u,bad)=>`<div class="row"><span>${l}</span><div class="bar"><i class="${bad?'r':''}" style="width:${v/m*100}%"></i></div><b>${u}</b></div>`,bad=k<.7;
+ $('out').innerHTML=r(T('Nearby plants (the weather)','附近电站（反映天气）'),w,120,w+'%')+r(T('Expected here','这台应发'),ex,48,ex.toFixed(0)+' kWh')+r(T('Actually made','实际发电'),got,48,got.toFixed(0)+' kWh',bad)+r(T('After removing weather','排除天气后'),k*100,120,Math.round(k*100)+'%',bad)
+ +(p===null?r(T('String PV1 share','PV1 组串占比'),0,100,T('no data','无数据'))+r(T('String PV2 share','PV2 组串占比'),0,100,T('no data','无数据')):r(T('String PV1 share','PV1 组串占比'),p*100,100,p*100+'%',p<.25)+r(T('String PV2 share','PV2 组串占比'),(1-p)*100,100,(1-p)*100+'%'));
+ $('verdict').className=bad?'bad':'';$('verdict').innerHTML=`<h3>${T(...t)}</h3><p>${T(...d)}</p>`}
+$('wx').oninput=sim;document.querySelectorAll('[name=f]').forEach(e=>e.onchange=sim);sim();
+
+const C=[[['Stopped','停机（Stopped）'],['69 plants','69 个电站'],[93,94,96,135,68,93,108,92,77,26,0,0,0,0],['No output for the last 3 days.','最近 3 天没有发电。'],['Inverter off, tripped or faulty, supply cut, or lost internet.','逆变器关闭、跳闸或故障、停电，或断网。'],['3 days','3 天']],
+[['Dropped','发电下降（Dropped）'],['7 plants','7 个电站'],[64,58,48,58,50,58,58,54,57,53,50,57,54,50],['Its typical day in the last two weeks is 20% or more below its own normal, or 30% where there are too few neighbours to compare.','最近两周，平常一天的发电量比自己的正常水平低 20% 或以上；附近没有足够电站时，标准为 30%。'],['Failed string, internal fault, new shade, heavy dirt or an output limit.','组串故障、内部故障、新的遮挡、严重积灰，或输出限制。'],['About 8 days','约 8 天']],
+[['String down','组串故障（String down）'],['1 so far, history still loading','目前 1 个，历史数据仍在读取'],'s',['One string fell to half its usual share of the power, or less.','某一路组串的功率占比降到平常的一半或更低。'],["That string's panels, cable, connector or fuse.",'该组串的太阳能板、电缆、接头或保险丝。'],['About 2 days, once history exists','有历史数据后，约 2 天']],
+[['Possible drop','疑似下降（Possible drop）'],['4 plants','4 个电站'],[88,92,96,134,102,75,109,59,65,54,95,89,122,54],['The same drop, but only in the last 7 days.','同样的下降，但只出现在最近 7 天。'],['An early fault, or local rain. It confirms or clears itself.','故障初期，或局部下雨。之后会得到确认或自行恢复。'],['About 4 days','约 4 天']],
+[['Intermittent','时断时续（Intermittent）'],['14 plants','14 个电站'],[103,129,115,0,0,0,0,0,0,90,94,113,99,98],['No output on 2 or more of the last 7 days, normal on the others.','最近 7 天中有 2 天或以上没有发电，其他日子正常。'],['An inverter that trips and restarts, or an unstable connection.','逆变器反复跳闸重启，或网络不稳定。'],['2 lost days','2 天没有发电']]];
+const cases=()=>$('cases').innerHTML=C.map(x=>{const [n,c,b,s,w,t]=x.map((v,i)=>i==2?v:T(...v));return `<div class="case"><div>${b=='s'?'<div class="st" role="img" aria-label="PV1 share falls from half to zero">'+pv1.slice(4,18).map(v=>`<span><i style="height:${100-v}%;background:var(--blue)"></i><i style="height:${v}%;background:var(--ink)"></i></span>`).join('')+'</div>':`<div class="sp" role="img" aria-label="${b.join(', ')} percent of normal">`+b.map(v=>`<i class="${v<70?'r':''}" style="height:${v/135*100}%"></i>`).join('')+'</div>'}${b=='s'?'<p class="small soft" style="margin-top:6px">'+T('Bottom is PV1\'s share, blue is PV2\'s','下方是 PV1 的占比，蓝色是 PV2')+'</p>':''}</div><div><h3>${n}</h3><p>${s}</p><p class="cnt">${c}</p></div><div><p><b>${T('Likely causes.','可能原因：')}</b> ${w}</p><p><b>${T('Shows up after.','多久会显示：')}</b> ${t}</p></div></div>`}).join('');
+const say=[...document.querySelectorAll('[data-zh]')].map(e=>[e,e.innerHTML,e.dataset.zh.includes("|")?e.dataset.zh.split("|").map(x=>`<span>${x}</span>`).join(""):e.dataset.zh]),al=[['hero','2026年11月21日至12月20日，一个真实电站的每日发电量。12月2日前与应发电量相符，之后只有约一半。'],['shares','同一电站 PV1 与 PV2 的功率占比。12月1日前各约一半，之后 PV1 为零。']].map(([i,z])=>[$(i),$(i).getAttribute('aria-label'),z]);
+function lang(z){zh=z;document.documentElement.lang=z?'zh-Hans':'en';for(const [e,a,b] of say)e.innerHTML=z?b:a;for(const [e,a,b] of al)e.setAttribute('aria-label',z?b:a);
+ $('l-en').setAttribute('aria-pressed',!z);$('l-zh').setAttribute('aria-pressed',z);cases();sim();draw()}
+const pick=z=>{lang(z);history.replaceState(null,'',z?'#zh':'#en');try{localStorage.setItem('lang',z?'zh':'en')}catch{}};
+$('l-en').onclick=()=>pick(false);$('l-zh').onclick=()=>pick(true);
+const start=()=>{let v=location.hash.slice(1);if(v!='zh'&&v!='en'){v='';try{v=localStorage.getItem('lang')||''}catch{}}lang(v?v=='zh':/^zh/i.test(navigator.language||''))};
+addEventListener('hashchange',start);start();
+// Inside the app the counts come from the live report. Anywhere else (a saved copy,
+// the shared page) there is no report to read, so the printed ones stay.
+if(location.pathname.startsWith('/monitor')){$('back').hidden=false;
+ fetch('/monitor/report').then(r=>r.ok?r.json():Promise.reject()).then(d=>{
+  const g=d.groups||[],f=n=>Number(n).toLocaleString('en'),sum=(k,x)=>g.reduce((n,q)=>n+((q[k]||{})[x]||0),0),of=n=>[f(n)+(n==1?' plant':' plants'),f(n)+' 个电站'];
+  if(!d.period_end||!g.length)return;
+  ['STOPPED','DROPPED','STRING_DOWN','POSSIBLE_DROP','INTERMITTENT'].forEach((k,i)=>{C[i][1]=of(sum('health',k))});
+  const set=(id,en,cn)=>{const s=say.find(x=>x[0].id==id);if(s){s[1]=en;s[2]=cn}},day=new Date(d.period_end+'T00:00:00'),low=of(sum('scores','LOW')),band=of(sum('bands','below_70')),all=f(g.reduce((n,q)=>n+(q.plants||0),0));
+  set('n-low',low[0]+' low',low[1]+'偏低');set('n-band',band[0]+' under 70%',band[1]+'低于 70%');
+  set('n-src','Counts are live, from the report for '+day.toLocaleDateString('en-GB',{day:'numeric',month:'long',year:'numeric'})+', covering '+all+' plants with at least 7 days of data. The example plant and its charts are from 21 November to 20 December 2026. Live report: ',
+   '数字实时取自 '+day.getFullYear()+' 年 '+(day.getMonth()+1)+' 月 '+day.getDate()+' 日的报告，涵盖 '+all+' 个至少有 7 天数据的电站。示例电站及其图表取自 2026 年 11 月 21 日至 12 月 20 日。实时报告（英文）：');
+  lang(zh)}).catch(()=>{})}
+}</script></body></html>

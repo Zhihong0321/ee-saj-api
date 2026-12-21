@@ -168,6 +168,9 @@ PAGE = r"""<!doctype html>
   .plants svg{display:block;width:100%;max-width:340px;height:44px;margin-top:12px}
   .cap{font-size:14px;color:var(--dim)}
   #msg{padding:16px 0}
+  a{color:var(--link);text-underline-offset:3px}
+  .guide{margin-top:32px;font-weight:600}
+  .guide a{display:inline-block;padding:10px 0}
 </style>
 </head>
 <body>
@@ -216,6 +219,7 @@ PAGE = r"""<!doctype html>
       <p class="dim">Not analysed yet. They join the other checks at 7 days.</p>
       <ul class="rows" id="r-new"></ul>
     </section>
+    <p class="guide"><a href="/monitor/guide">How the monitoring works, with pictures</a><br><a href="/monitor/guide#zh" lang="zh-Hans">监控说明（中文）</a></p>
   </div>
 </div></main>
 
@@ -278,7 +282,7 @@ PAGE = r"""<!doctype html>
     <li><b>Best day,</b> in sun peak hours, against our 3.3 standard</li>
     <li><b>Best moment:</b> highest kW against the inverter's rating</li>
   </ul>
-  <p>The [?] beside each section explains how that check works.</p>
+  <p>The [?] beside each section explains how that check works. For the full story, read the <a href="/monitor/guide">guide with pictures</a> or the <a href="/monitor/guide#zh" lang="zh-Hans">中文版</a>.</p>
 </template>
 <template id="h-health" data-title="How a health problem is found">
   <p>Output depends on the weather, so there is no fixed target. The check asks one question: <b>did this inverter fall behind while the plants around it did not?</b></p>

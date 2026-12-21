@@ -176,6 +176,9 @@ are open; the plant lists, which hold customer names, need the trigger token.
 inverter in the background (spare SAJ accounts, skips days already held, resumes
 after a restart). `GET` the same path for progress; `.../stop` to stop.
 
+`/monitor/guide` (`monitor_guide.html`) explains it all with pictures, in English and
+Chinese (`#zh`). Its counts are read from the live report.
+
 Search a customer on `/monitor` to see their 30 days: daily kWh against expected,
 inverters and strings. `GET /monitor/plant/{plant_uid}` is the same as JSON.
 
