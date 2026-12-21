@@ -134,6 +134,69 @@ class StringTests(unittest.TestCase):
             self.assertFalse(monitor.collect_strings(Client())["ok"])
 
 
+class NearbyTests(unittest.TestCase):
+    """40 plants in postcode 81100 get their own rainy fortnight; 60 elsewhere do not."""
+
+    def setUp(self):
+        rain = lambda i: 0.6 if i < 14 else 1.0
+        self.daily = {f"near{n}": inverter(30, rain) for n in range(40)}
+        self.daily |= {f"far{n}": inverter(30) for n in range(60)}
+        self.place = {sn: (sn, "81100" if sn.startswith("near") else None) for sn in self.daily}
+
+    def run_with(self, sn, series, postcode, plant=None):
+        self.daily[sn], self.place[sn] = series, (plant or sn, postcode)
+        return health.analyse(self.daily, AS_OF, self.place)[1]
+
+    def test_local_rain_is_not_a_fault(self):
+        alone = health.analyse(self.daily, AS_OF)[1]
+        self.assertEqual(alone["near0"]["status"], "DROPPED")        # whole fleet: false flag
+        out = health.analyse(self.daily, AS_OF, self.place)[1]["near0"]
+        self.assertEqual((out["status"], out["limit_pct"]), ("HEALTHY", 20))
+        self.assertEqual(out["compared_with"], "40 plants in postcode 81100")
+
+    def test_smaller_fault_is_found_with_neighbours(self):
+        weak = inverter(30, lambda i: (0.6 if i < 14 else 1.0) * (0.75 if i < 20 else 1.0))
+        self.assertEqual(self.run_with("x", weak, "81100")["x"]["status"], "DROPPED")
+        self.assertEqual(self.run_with("y", inverter(30, lambda i: 0.75 if i < 20 else 1.0), None)
+                         ["y"]["status"], "HEALTHY")                  # fleet limit stays 30%
+
+    def test_wider_area_then_fleet(self):
+        out = self.run_with("d", inverter(), "81199")
+        self.assertEqual(out["d"]["compared_with"], "41 plants in district 811")
+        out = self.run_with("e", inverter(), "50000")
+        self.assertEqual((out["e"]["compared_with"], out["e"]["limit_pct"]), ("the whole fleet", 30))
+
+    def test_one_big_site_is_not_its_own_neighbourhood(self):
+        for n in range(8):
+            out = self.run_with(f"big{n}", inverter(), "50000", plant="BIG")
+        self.assertEqual(out["big0"]["compared_with"], "the whole fleet")
+
+    def test_expected_follows_the_local_weather(self):
+        out = health.analyse(self.daily, AS_OF, self.place)[1]
+        values = [float(v) for v in out["near0"]["expected"].split(",")]
+        self.assertEqual(len(values), 30)
+        self.assertAlmostEqual(values[-1], self.daily["near0"][AS_OF], places=1)
+
+
+class LocationTests(unittest.TestCase):
+    def test_postcode_is_read_from_text(self):
+        self.assertEqual(monitor.find_postcodes("12345 Jalan Satu, 81100 Johor Bahru")[0], "81100")
+        self.assertEqual(monitor.find_postcodes("tel 0123456789, lot 99999"), [])
+        self.assertEqual(monitor.find_postcodes(None), [])
+
+    def test_best_source_wins_and_disagreement_is_noted(self):
+        plants = [{"plant_uid": "P1", "customer_id": "C1", "postcode": None, "address": "No 1, 81100 JB"},
+                  {"plant_uid": "P2", "customer_id": "C2", "postcode": None, "address": "somewhere"}]
+        forms = [{"linked_customer": "C1", "postcode": "86000"}]
+        with (patch.object(monitor, "_rows", side_effect=lambda sql, p=None:
+                           forms if "seda_registration" in sql else plants),
+              patch.object(monitor.pg, "upsert") as upsert):
+            monitor.refresh_locations("now")
+        row, = upsert.call_args.args[2]
+        self.assertEqual(row[:4], ("P1", "C1", "81100", "customer address"))
+        self.assertIn("86000", row[4])
+
+
 class RollUpTests(unittest.TestCase):
     def test_notes_say_what_was_seen(self):
         note = monitor.health_note

@@ -1,4 +1,4 @@
-"""System health: each inverter against the fleet on the same day, and its own past.
+"""System health: each inverter against nearby plants on the same day, and its own past.
 
 A fixed target (3.3 sun peak hours) blames the plant for the weather. This check
 cancels the weather instead:
@@ -6,8 +6,10 @@ cancels the weather instead:
 1. normal level   = the inverter's typical daily kWh over the 90 days before
                     the last two weeks (its median on days it generated)
 2. day's level    = that day's kWh / normal level
-3. fleet weather  = the middle value of every inverter's day's level
-4. health         = day's level / fleet weather. A healthy inverter stays near
+3. local weather  = the middle value of the day's level at nearby plants: same
+                    postcode, else district (3 digits), else region (2 digits),
+                    whichever first has enough plants; else the whole fleet
+4. health         = day's level / local weather. A healthy inverter stays near
                     its own usual health whatever the weather does.
 5. change         = its middle health over the days it ran, against its usual
                     health. Over the last 14 days = confirmed; over the last 7
@@ -27,7 +29,12 @@ RECENT_DAYS = 7
 BASE_DAYS = 90
 MIN_BASE_DAYS = 30      # generating days needed before "normal" means anything
 STOPPED_DAYS = 3
-DROP = 0.30             # running this far below its own normal
+DROP = 0.30             # running this far below its own normal, against the fleet
+DROP_NEARBY = 0.20      # ... against nearby plants, whose weather is much closer
+MIN_NEIGHBOURS = 6      # plants an area needs before it stands for local weather
+MIN_REPORTING = 4       # ... and that must have generated on the day itself
+AREA_LEVELS = ((5, "postcode"), (3, "district"), (2, "region"))
+EXPECTED_DAYS = 30      # days of expected kWh kept for the customer page
 GAP_DAYS = 2            # days with no output in the last week = intermittent
 MIN_RUN_DAYS = 3        # running days needed in a window to judge its level
 NO_OUTPUT = 0.05        # under this share of normal counts as no output
@@ -44,8 +51,14 @@ STRING_MIN_SHARE = 0.10     # smaller than this was never a real string
 STRING_FALL = 0.5           # share fell to half its usual or less
 
 
-def analyse(daily: dict[str, dict[dt.date, float]], as_of: dt.date) -> tuple[dict, dict]:
-    """-> (fleet weather by day, result by inverter). `daily` is sn -> day -> kWh."""
+def analyse(daily: dict[str, dict[dt.date, float]], as_of: dt.date,
+            place: dict[str, tuple[str, str | None]] | None = None) -> tuple[dict, dict]:
+    """-> (fleet weather by day, result by inverter). `daily` is sn -> day -> kWh.
+
+    `place` is sn -> (plant, postcode). Without it, everything is judged against
+    the whole fleet.
+    """
+    place = place or {}
     window = [as_of - dt.timedelta(days=i) for i in range(CONFIRM_DAYS - 1, -1, -1)]
     recent = window[-RECENT_DAYS:]
     base = [window[0] - dt.timedelta(days=i) for i in range(1, BASE_DAYS + 1)]
@@ -64,9 +77,40 @@ def analyse(daily: dict[str, dict[dt.date, float]], as_of: dt.date) -> tuple[dic
         if levels and len(levels) >= len(normal) / 2:
             weather[d] = median(levels)
 
+    # The same per area. A plant counts once however many inverters it has, so a
+    # large site cannot become its own "weather".
+    members: dict[str, set] = {}
+    for sn in normal:
+        plant, postcode = place.get(sn) or (sn, None)
+        for size, _ in AREA_LEVELS if postcode else ():
+            members.setdefault(postcode[:size], set()).add(plant)
+    areas = {a: len(m) for a, m in members.items() if len(m) >= MIN_NEIGHBOURS}
+    local: dict[str, dict[dt.date, float]] = {a: {} for a in areas}
+    for d in weather:
+        found: dict[str, dict[str, list[float]]] = {}
+        for sn, n in normal.items():
+            kwh = daily[sn].get(d) or 0
+            plant, postcode = place.get(sn) or (sn, None)
+            if not postcode or kwh <= n * NO_OUTPUT:
+                continue
+            for size, _ in AREA_LEVELS:
+                if postcode[:size] in areas:
+                    found.setdefault(postcode[:size], {}).setdefault(plant, []).append(kwh / n)
+        for a, plants in found.items():
+            if len(plants) >= MIN_REPORTING:
+                local[a][d] = median(median(v) for v in plants.values())
+
+    fleet = weather
     out = {}
     for sn, days in daily.items():
         n = normal.get(sn)
+        postcode = (place.get(sn) or (sn, None))[1]
+        near = [(postcode[:size], name) for size, name in AREA_LEVELS
+                if postcode and postcode[:size] in areas] if n else []
+        # Day by day: the closest area that has a figure, else the fleet.
+        weather = {d: next((local[a][d] for a, _ in near if d in local[a]), w)
+                   for d, w in fleet.items()} if near else fleet
+        limit = DROP_NEARBY if near else DROP
         floor = n * NO_OUTPUT if n else 0
 
         def ran(d):
@@ -82,6 +126,10 @@ def analyse(daily: dict[str, dict[dt.date, float]], as_of: dt.date) -> tuple[dic
         last = max((d for d in days if ran(d) and d <= as_of), default=None)
         r = {"status": "NO_HISTORY", "change_pct": None, "since": None, "trend": None,
              "normal_kwh": None, "base_days": 0, "last_generation_day": last,
+             "limit_pct": round(limit * 100), "expected": None,
+             "compared_with": None if not n else
+             f"{areas[near[0][0]]} plants in {near[0][1]} {near[0][0]}" if near
+             else "the whole fleet",
              "zero_days": sum(1 for d in recent if not ran(d)
                               and (d in weather or not weather))}
         if n:
@@ -89,11 +137,14 @@ def analyse(daily: dict[str, dict[dt.date, float]], as_of: dt.date) -> tuple[dic
             two_weeks, one_week = change(window, usual), change(recent, usual)
             r["normal_kwh"] = round(n, 2)
             r["base_days"] = sum(1 for d in base if ran(d))
+            span = [as_of - dt.timedelta(days=i) for i in range(EXPECTED_DAYS - 1, -1, -1)]
+            r["expected"] = ",".join(str(round(n * usual * weather[d], 2)) if d in weather
+                                     else "" for d in span)
             r["trend"] = ",".join(
                 "" if d not in weather else str(round((health(d) or 0) / usual * 100))
                 for d in window)
-            low7 = one_week is not None and one_week <= -DROP
-            low14 = two_weeks is not None and two_weeks <= -DROP
+            low7 = one_week is not None and one_week <= -limit
+            low14 = two_weeks is not None and two_weeks <= -limit
             if one_week is not None or two_weeks is not None:
                 r["status"] = "HEALTHY"
             if low14 and (low7 or one_week is None):
@@ -109,7 +160,7 @@ def analyse(daily: dict[str, dict[dt.date, float]], as_of: dt.date) -> tuple[dic
                 while d > base[-1]:
                     h = health(d)
                     if h is not None:
-                        if h >= usual * (1 - DROP / 2):
+                        if h >= usual * (1 - limit / 2):
                             break
                         r["since"] = d
                     d -= dt.timedelta(days=1)
@@ -123,7 +174,7 @@ def analyse(daily: dict[str, dict[dt.date, float]], as_of: dt.date) -> tuple[dic
             r["status"] = "STOPPED"
             r["since"] = last + dt.timedelta(days=1) if last else None
         out[sn] = r
-    return weather, out
+    return fleet, out
 
 
 def analyse_strings(strings: dict[str, dict[dt.date, float]], as_of: dt.date) -> dict | None:

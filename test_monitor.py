@@ -173,12 +173,11 @@ class PlantDetailTests(unittest.TestCase):
         if "saj_string_day" in sql:
             return [{"device_sn": "A", "string_key": k, "day": "2026-12-20", "w": w}
                     for k, w in (("Pow2", 100), ("Pow1", 300))]
-        if "saj_fleet_day" in sql:
-            return [{"day": "2026-12-20", "weather": 0.5}]
         if "saj_daily_energy" in sql:
             return [{"day": "2026-12-20", "kwh": 12.3}]
         return [{"device_sn": "A", "model": "R6", "rated_kw": 8, "status": "DROPPED",
-                 "change_pct": -47.1, "since": "2026-12-02", "normal_kwh": 40}]
+                 "change_pct": -47.1, "since": "2026-12-02", "normal_kwh": 40,
+                 "expected": "," * 28 + "31.5,20.0", "health_as_of": "2026-12-20"}]
 
     def test_daily_expected_and_string_shares(self):
         with patch.object(monitor, "_rows", side_effect=self.rows):
@@ -194,12 +193,12 @@ class PlantDetailTests(unittest.TestCase):
 
     def test_a_part_that_fails_is_named_and_the_rest_returned(self):
         def rows(sql, params=None):
-            if "saj_string_day" in sql or "saj_fleet_day" in sql:
+            if "saj_string_day" in sql:
                 raise RuntimeError("no table")
             return self.rows(sql)
         with patch.object(monitor, "_rows", side_effect=rows):
             d = monitor.plant_detail("P1")
-        self.assertEqual(d["missing"], ["expected kWh", "strings"])
+        self.assertEqual(d["missing"], ["strings"])
         self.assertEqual(d["daily"][-1]["kwh"], 12.3)
         with patch.object(monitor, "_rows", side_effect=RuntimeError("db down")):
             self.assertEqual(len(monitor.plant_detail("P1")["daily"]), 30)

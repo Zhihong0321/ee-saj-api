@@ -146,9 +146,10 @@ the result, so a monitoring app reads two of our own tables and nothing else:
 `saj_plant_size` (kWp, from the paid invoice's panel quantity x wattage) and
 `saj_plant_performance` (one row per plant).
 
-- **health** (`health.py`): each inverter against the fleet on the same day and its
-  own past 90 days, so weather cancels out and no system size is needed. `STOPPED`,
-  `DROPPED` (30% below its normal for 14 days), `POSSIBLE_DROP` (7 days),
+- **health** (`health.py`): each inverter against nearby plants on the same day (same
+  postcode, district or region with 6+ plants, else the whole fleet) and its own past
+  90 days, so weather cancels out and no system size is needed. `STOPPED`,
+  `DROPPED` (14 days at 20% below its normal against nearby plants, 30% against the fleet), `POSSIBLE_DROP` (7 days),
   `INTERMITTENT`. Saved per inverter in `saj_device_health`, per day in
   `saj_fleet_day`, and rolled up. Each PV input's daily power (SAJ's `Pow1`, `Pow2`…) is
   kept in `saj_string_day`; an input whose share of its inverter's power halves is a

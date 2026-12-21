@@ -251,7 +251,7 @@ PAGE = r"""<!doctype html>
   <ul>
     <li><b>Stopped inverter:</b> off, tripped, faulty or offline</li>
     <li><b>One dead inverter</b> in a plant that has several</li>
-    <li><b>Output drop</b> of 30% or more below its own normal</li>
+    <li><b>Output drop</b> below its own normal: from 20% with nearby plants to compare, 30% without</li>
     <li><b>Failed string:</b> which string, and from which day</li>
     <li><b>Early drop</b> in the last 7 days, before it is confirmed</li>
     <li><b>Unstable inverter:</b> trips on and off, or loses connection</li>
@@ -266,11 +266,12 @@ PAGE = r"""<!doctype html>
     <li><b>Power of each string</b>, in W (SAJ)</li>
     <li><b>Inverter model and rated kW</b> (SAJ)</li>
     <li><b>System size</b>: panel quantity &times; panel wattage (paid invoice)</li>
+    <li><b>Postcode</b> of each plant, to find its neighbours (customer and SEDA records)</li>
   </ul>
   <h3>What it measures</h3>
   <ul>
     <li><b>Its own normal:</b> typical kWh a day, from 90 days of history</li>
-    <li><b>Fleet output:</b> how all plants did that day, which shows the weather</li>
+    <li><b>Nearby output:</b> how plants around it did that day, which shows the local weather</li>
     <li><b>Gap from normal, in %,</b> after removing the weather</li>
     <li><b>Each string's share</b> of its inverter's power, in %</li>
     <li><b>Days with no output</b> in the last 3 and 7 days</li>
@@ -280,29 +281,31 @@ PAGE = r"""<!doctype html>
   <p>The [?] beside each section explains how that check works.</p>
 </template>
 <template id="h-health" data-title="How a health problem is found">
-  <p>Output depends on the weather, so there is no fixed target. The check asks one question: <b>did this inverter fall behind while the other plants did not?</b></p>
+  <p>Output depends on the weather, so there is no fixed target. The check asks one question: <b>did this inverter fall behind while the plants around it did not?</b></p>
   <ol>
     <li><b>Its own normal.</b> The inverter's typical daily kWh over the 90 days before the last two weeks.</li>
-    <li><b>The weather.</b> If the whole fleet made 60% of normal, it was a cloudy day and nobody is blamed.</li>
-    <li><b>The comparison.</b> The inverter's day is divided by the fleet's day. A healthy one stays near 100% of its own normal, rain or shine.</li>
+    <li><b>The local weather.</b> We look at plants nearby: the same postcode first, then the district, then the region. If they made 60% of normal, it was a cloudy day there and nobody is blamed.</li>
+    <li><b>The comparison.</b> The inverter's day is divided by the nearby plants' day. A healthy one stays near 100% of its own normal, rain or shine.</li>
     <li><b>The strings.</b> Each string's share of the inverter's power is compared with its usual share. Clouds dim all strings together, so a share only moves when one string changes.</li>
   </ol>
-  <p class="eg"><b>Example:</b> normal is 40 kWh. On a 60% day we expect 24 kWh. It makes 12 kWh, which is 50% of its normal after removing the weather. If it stays like that, it is flagged.</p>
+  <p class="eg"><b>Example:</b> normal is 40 kWh. Nearby plants made 60% of normal, so we expect 24 kWh. It makes 12 kWh, which is 50% of its normal after removing the weather. If it stays like that, it is flagged.</p>
   <h3>What each result means</h3>
   <ul>
     <li><b>Stopped:</b> no output for the last 3 days. The inverter is off, faulty or offline. The data cannot tell these apart, so call the customer first.</li>
-    <li><b>Dropped:</b> its typical day in the last 14 is 30% or more below its own normal. Often a failed string, a fault or new shading.</li>
+    <li><b>Dropped:</b> its typical day in the last 14 is well below its own normal: 20% or more when compared with nearby plants, 30% or more when compared with the whole fleet. Often a failed string, a fault or new shading.</li>
     <li><b>String down:</b> one string fell to half its usual share or less. Check its panels, cable, connector and fuse.</li>
-    <li><b>Possible drop:</b> the same 30% drop, but only over the last 7 days. It confirms or clears by itself.</li>
+    <li><b>Possible drop:</b> the same drop, but only over the last 7 days. It confirms or clears by itself.</li>
     <li><b>Intermittent:</b> no output on 2 or more of the last 7 days, normal on the others. Often an inverter that trips, or an unstable connection.</li>
   </ul>
+  <h3>Nearby or whole fleet?</h3>
+  <p>An area needs at least 6 plants to be used. Plants without a postcode, or with too few neighbours, are compared with the whole fleet, which is less exact, so their limit is higher. Each customer's page shows which was used.</p>
   <h3>How sure is it?</h3>
-  <p>A flag is a reason to look, not proof. Tested on past data, about half of the &ldquo;Dropped&rdquo; flags were back to normal one to three weeks later. Weather differs between towns, so local rain can cause a false flag.</p>
+  <p>A flag is a reason to look, not proof. Some flags clear by themselves within a few weeks, because rain can still differ between nearby streets. It has not been tested against faults confirmed on site yet.</p>
   <p>Every inverter is checked on its own, and the plant shows its worst one.</p>
 </template>
 <template id="h-weather" data-title="Fleet output">
   <p>Each bar is one day: how much all inverters together made, compared with their normal. 100% is a normal day.</p>
-  <p>This is how the weather is removed. On a day when the fleet made 55%, an inverter that also made 55% is healthy.</p>
+  <p>It shows the general weather. The health check itself uses the plants nearest to each inverter where there are enough of them.</p>
 </template>
 <template id="h-scores" data-title="How the best day check works">
   <p>For each plant we take its <b>best day</b> in the last 30, the one with the most kWh. Using the best day means rainy days do not count against the plant.</p>
@@ -326,12 +329,12 @@ PAGE = r"""<!doctype html>
 </template>
 <template id="h-bars" data-title="How to read this list">
   <p>Each bar is one of the last 14 days, shown as % of the inverter's own normal with the weather removed. The dashed line marks 100%.</p>
-  <p>Red bars are under 70%. A missing bar is a day the fleet has no data for.</p>
+  <p>Red bars are past the limit for that plant: under 80% when compared with nearby plants, under 70% when compared with the whole fleet. A missing bar is a day the fleet has no data for.</p>
   <p>For a plant with several inverters, the bars show the worst one.</p>
 </template>
 
 <template id="h-daily" data-title="Daily kWh against expected">
-  <p>Each bar is what the plant made that day. The line is what we expect: its own normal day, adjusted for how the whole fleet did that day.</p>
+  <p>Each bar is what the plant made that day. The line is what we expect: its own normal day, adjusted for how nearby plants (or the whole fleet) did that day.</p>
   <p>Bars close to the line are healthy, even on a cloudy day. Bars that stay well under the line while the line stays up point to a problem at this plant.</p>
   <p>The line is missing if an inverter has under 30 days of history. Tap a bar to see its numbers.</p>
 </template>
@@ -361,7 +364,7 @@ const STEP = 60;
 const TEXT = {
   health: {
     STOPPED: ['Stopped', 'No output for 3 days or more', 'stopped'],
-    DROPPED: ['Dropped', '30% or more below its own normal', 'dropped'],
+    DROPPED: ['Dropped', 'Well below its own normal', 'dropped'],
     STRING_DOWN: ['String down', 'One string lost its share of power', 'string'],
     POSSIBLE_DROP: ['Possible drop', 'Low this week, not confirmed yet', 'possible'],
     INTERMITTENT: ['Intermittent', 'No output on some days this week', 'gaps'],
@@ -446,13 +449,13 @@ function render(){
 }
 
 // ---- plant list ----
-const bars = t => {
+const bars = (t, limit) => {
   if (!t) return '';
   const y = v => 44 - Math.min(v, 130) / 130 * 44;
   return '<svg viewBox="0 0 280 44" preserveAspectRatio="none" role="img" aria-label="Last 14 days, % of normal: ' +
     esc(t) + '">' + String(t).split(',').map((v, i) => v === '' ? '' : '<rect x="' + i * 20 + '" width="17" y="' +
     Math.min(y(+v), 42) + '" height="' + Math.max(44 - y(+v), 2) + '" style="fill:var(--' +
-    (+v < 70 ? 'stopped' : 'gaps') + ')"/>').join('') +
+    (+v < 100 - (limit || 30) ? 'stopped' : 'gaps') + ')"/>').join('') +
     '<line x1="0" x2="280" y1="' + y(100) + '" y2="' + y(100) +
     '" style="stroke:var(--ink)" stroke-dasharray="3 4" vector-effect="non-scaling-stroke"/></svg>';
 };
@@ -461,7 +464,7 @@ const ITEM = {      // -> [figure, sentence, extra]
   health: p => [p.health_change_pct == null || p.health_status === 'STOPPED' ? '' :
       (p.health_change_pct > 0 ? '+' : '') + num(p.health_change_pct, 0) + '%',
     esc(p.health_note || 'No details saved yet.'),
-    bars(p.health_trend) + cap('Last output ' + date(p.last_generation_day))],
+    bars(p.health_trend, p.health_limit_pct) + cap('Last output ' + date(p.last_generation_day))],
   scores: p => [p.score == null ? '' : pct(p.score), p.best_day ? 'Best day ' + esc(date(p.best_day)) + ': ' +
       num(p.best_day_kwh, 1) + ' kWh' + (p.kwp ? ' from ' + num(p.kwp, 2) + ' kWp, which is ' +
       num(p.best_sunpeak, 2) + ' sun peak hours.' : '.') : 'No output in the last 30 days.',
@@ -549,6 +552,7 @@ function openPlant(uid){
       p.group !== 'under_7' ? ' (' + (change > 0 ? '+' : '') + num(change, 0) + '%)' : '') + '</p>' +
     '<p>' + esc(p.group === 'under_7' ? 'It has ' + nf(p.days_with_data) + ' days of data. Results start at 7 days.'
       : p.health_note || 'No details saved yet.') + '</p>' +
+    (p.health_compared_with ? cap('Compared with ' + p.health_compared_with + '. Limit: ' + p.health_limit_pct + '%') : '') +
     (p.customer_name ? '' : cap('Not linked to a customer')) +
     (p.customer_name && plain(p.plant_name) !== plain(p.customer_name) ? cap('Plant: ' + p.plant_name) : '') +
     '<div class="head"><h3>Daily kWh, last 30 days</h3><span class="rest">' + q('daily', 'Explain daily kWh') + '</span></div>' +
@@ -623,7 +627,7 @@ function drawUnits(){
       colour(s[2]) + '>' + esc(s[0]) + '</span></div>' + cap([u.model, u.rated_kw ? Number(u.rated_kw) + ' kW' : '',
       u.normal_kwh ? 'normal day ' + num(u.normal_kwh, 1) + ' kWh' : ''].filter(Boolean).join(', ') || 'No model recorded') +
       (units.length > 1 && u.note && u.status !== 'HEALTHY' ? '<p>' + esc(u.note) + '</p>' : '') +
-      (units.length > 1 ? bars(u.trend) : '') +
+      (units.length > 1 ? bars(u.trend, u.limit_pct) : '') +
       ((u.strings || []).length > 1 ? '<div class="head" style="margin-top:10px"><span class="cap">Share of power by string, 30 days</span>' +
         q('strings', 'Explain string shares') + '</div>' + u.strings.map(share).join('') : '') + '</div>';
   }).join('') + ((detail.missing || []).length ? '<p class="bad">Could not be read just now: ' + esc(detail.missing.join(', ')) + '.</p>' : '');

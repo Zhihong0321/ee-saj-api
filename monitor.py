@@ -23,6 +23,7 @@ A size that can no longer be read from the invoices keeps its last saved value
 from __future__ import annotations
 
 import datetime as dt
+import re
 import threading
 from collections import defaultdict
 
@@ -102,6 +103,8 @@ def ensure_schema() -> None:
                add column if not exists health_since date,
                add column if not exists health_note text,
                add column if not exists health_trend text,
+               add column if not exists health_compared_with text,
+               add column if not exists health_limit_pct integer,
                add column if not exists inverters integer,
                add column if not exists inverters_flagged integer""")
     _rows("""create table if not exists saj_device_health (
@@ -115,7 +118,13 @@ def ensure_schema() -> None:
                primary key (device_sn, day, string_key))""")
     _rows("""alter table saj_device_health
                add column if not exists string_note text,
-               add column if not exists string_days integer""")
+               add column if not exists string_days integer,
+               add column if not exists compared_with text,
+               add column if not exists limit_pct integer,
+               add column if not exists expected text""")
+    _rows("""create table if not exists saj_plant_location (
+               plant_uid text primary key, customer_id text, postcode text,
+               source text, note text, updated_at timestamptz)""")
     _rows("""create table if not exists saj_fleet_day (
                day date primary key, weather numeric, updated_at timestamptz)""")
 
@@ -323,9 +332,11 @@ def refresh_moments(rows: list[tuple]) -> int:
 HEALTH_HISTORY_DAYS = health.CONFIRM_DAYS + health.BASE_DAYS
 _HEALTH_COLS = ["device_sn", "plant_uid", "status", "change_pct", "since", "zero_days",
                 "normal_kwh", "base_days", "last_generation_day", "trend", "as_of",
-                "updated_at", "string_note", "string_days"]
+                "updated_at", "string_note", "string_days", "compared_with", "limit_pct",
+                "expected"]
 _PLANT_HEALTH_COLS = ["plant_uid", "health_status", "health_change_pct", "health_since",
-                      "health_note", "health_trend", "inverters", "inverters_flagged"]
+                      "health_note", "health_trend", "inverters", "inverters_flagged",
+                      "health_compared_with", "health_limit_pct"]
 
 
 def _short(day: dt.date) -> str:
@@ -392,12 +403,14 @@ def health_note(r: dict, as_of: dt.date, total: int = 1, flagged: int = 1) -> st
         return text
     drop = f"{abs(change):.0f}%" if change is not None else "well"
     when = f" since {_short(since)}" if since else ""
+    near = str(r.get("compared_with") or "").find(" plants in ") > 0
+    others = "nearby plants" if near else "the rest of the fleet"
     if status == "STOPPED":
         days = f" ({(as_of - since).days + 1} days)" if since else ""
         text = (f"No output{when}{days}. The inverter is off or faulty, or it lost its "
                 "internet connection.")
     elif status == "DROPPED":
-        text = (f"Running {drop} below its own normal{when}, while the rest of the fleet "
+        text = (f"Running {drop} below its own normal{when}, while {others} "
                 "did not drop. Typical of a failed string, a fault or new shading.")
     elif status == "POSSIBLE_DROP":
         text = (f"Running {drop} below its own normal over the last {health.RECENT_DAYS} "
@@ -408,7 +421,7 @@ def health_note(r: dict, as_of: dt.date, total: int = 1, flagged: int = 1) -> st
                 "connection.")
     elif status == "HEALTHY":
         text = "No sign of a fault" + (
-            f": {change:+.0f}% against its own normal, inside the {health.DROP:.0%} limit."
+            f": {change:+.0f}% against its own normal, inside the {r.get('limit_pct') or round(health.DROP * 100)}% limit."
             if change is not None else ".")
     elif status == "NO_HISTORY":
         text = (f"Fewer than {health.MIN_BASE_DAYS} days of history, so its normal level "
@@ -422,6 +435,45 @@ def health_note(r: dict, as_of: dt.date, total: int = 1, flagged: int = 1) -> st
     return text
 
 
+_POSTCODE = re.compile(r"(?<!\d)(\d{5})(?!\d)")
+
+
+def find_postcodes(text) -> list[str]:
+    """Malaysian postcodes in a piece of text, last one first: in an address the
+    postcode comes after the house number."""
+    return [m for m in reversed(_POSTCODE.findall(str(text or ""))) if "01000" <= m <= "98859"]
+
+
+def refresh_locations(now: str) -> int:
+    """Copy each plant's postcode out of the customer records. -> rows written.
+
+    A plant whose records no longer show one keeps its saved postcode.
+    """
+    plants = _rows("select p.plant_uid, p.customer_id, c.postcode, c.address "
+                   "from saj_plant p join customer c on c.customer_id = p.customer_id")
+    forms: dict[str, list[dict]] = defaultdict(list)
+    for f in _rows("select linked_customer, postcode::text as postcode, installation_address, "
+                   "installation_address_1, installation_address_2 from seda_registration "
+                   "where linked_customer in (select customer_id from saj_plant)"):
+        forms[str(f["linked_customer"])].append(f)
+    out = []
+    for p in plants:
+        found = [("customer postcode", c) for c in find_postcodes(p.get("postcode"))]
+        found += [("customer address", c) for c in find_postcodes(p.get("address"))[:1]]
+        for f in forms.get(str(p["customer_id"]), []):
+            for key in ("postcode", "installation_address", "installation_address_1",
+                        "installation_address_2"):
+                found += [("SEDA form", c) for c in find_postcodes(f.get(key))[:1]]
+        if found:
+            source, postcode = found[0]
+            others = sorted({c for _, c in found} - {postcode})
+            out.append((str(p["plant_uid"]), str(p["customer_id"]), postcode, source,
+                        "unconfirmed: records also show " + ", ".join(others) if others else None,
+                        now))
+    cols = ["plant_uid", "customer_id", "postcode", "source", "note", "updated_at"]
+    return pg.upsert("saj_plant_location", cols, out, "plant_uid", cols[1:])
+
+
 def refresh_health(now: str, as_of: dt.date) -> int:
     """Judge every inverter, save it, and roll the worst one up to its plant."""
     start = as_of - dt.timedelta(days=HEALTH_HISTORY_DAYS)
@@ -432,7 +484,21 @@ def refresh_health(now: str, as_of: dt.date) -> int:
         day = _day(r["day"])
         if day:
             daily.setdefault(str(r["device_sn"]), {})[day] = _num(r["kwh"])
-    weather, results = health.analyse(daily, as_of)
+    postcodes: dict[str, str] = {}
+    try:  # without locations every inverter is judged against the whole fleet
+        refresh_locations(now)
+    except Exception as e:  # noqa: BLE001 — the saved postcodes still apply
+        print(f"[monitor] locations not refreshed: {e}", flush=True)
+    try:
+        postcodes = {str(r["plant_uid"]): r["postcode"] for r in _rows(
+            "select l.plant_uid, l.postcode from saj_plant_location l "
+            "join saj_plant p on p.plant_uid = l.plant_uid "
+            "and p.customer_id = l.customer_id where l.postcode is not null")}
+    except Exception as e:  # noqa: BLE001
+        print(f"[monitor] locations not read: {e}", flush=True)
+    place = {str(d["device_sn"]): (str(d["plant_uid"]), postcodes.get(str(d["plant_uid"])))
+             for d in devices if d.get("plant_uid")}
+    weather, results = health.analyse(daily, as_of, place)
     try:  # string data sharpens the picture; the inverter results stand without it
         strings = load_strings(as_of)
     except Exception as e:  # noqa: BLE001
@@ -462,7 +528,8 @@ def refresh_health(now: str, as_of: dt.date) -> int:
               [(sn, plant_of.get(sn), r["status"], r["change_pct"], text(r["since"]),
                 r["zero_days"], r["normal_kwh"], r["base_days"],
                 text(r["last_generation_day"]), r["trend"], str(as_of), now,
-                r["string_note"], r["string_days"])
+                r["string_note"], r["string_days"], r.get("compared_with"),
+                r.get("limit_pct"), r.get("expected"))
                for sn, r in results.items()], "device_sn", _HEALTH_COLS[1:])
 
     by_plant: dict[str, list[dict]] = defaultdict(list)
@@ -476,7 +543,8 @@ def refresh_health(now: str, as_of: dt.date) -> int:
         flagged = sum(1 for r in found if r["status"] in health.FLAGGED)
         rows.append((uid, worst["status"], worst["change_pct"], text(worst["since"]),
                      health_note(worst, as_of, len(found), flagged), worst["trend"],
-                     len(found), flagged))
+                     len(found), flagged, worst.get("compared_with"),
+                     worst.get("limit_pct")))
     pg.upsert("saj_plant_performance", _PLANT_HEALTH_COLS, rows, "plant_uid",
               _PLANT_HEALTH_COLS[1:])
     return len(results)
@@ -577,6 +645,7 @@ def report(status: str | None = None) -> dict:
                  "f.inverter_kw::float8 as inverter_kw, f.reached_inverter_rating, "
                  "f.health_status, f.health_change_pct::float8 as health_change_pct, "
                  "f.health_since::text as health_since, f.health_note, f.health_trend, "
+                 "f.health_compared_with, f.health_limit_pct, "
                  "f.inverters, f.inverters_flagged, f.days_with_data, "
                  "f.last_generation_day::text as last_generation_day, "
                  "f.as_of::text as as_of, f.note, f.updated_at::text as updated_at "
@@ -622,6 +691,7 @@ def plant_detail(plant_uid: str) -> dict:
                 "select d.device_sn, d.model, d.rated_power_kw::float8 as rated_kw, h.status, "
                 "h.change_pct::float8 as change_pct, h.since::text as since, h.zero_days, "
                 "h.trend, h.normal_kwh::float8 as normal_kwh, h.string_note, "
+                "h.compared_with, h.limit_pct, h.expected, h.as_of::text as health_as_of, "
                 "h.last_generation_day::text as last_generation_day "
                 "from saj_device d left join saj_device_health h on h.device_sn = d.device_sn "
                 "where d.plant_uid = $1 order by d.device_sn", [plant_uid]):
@@ -644,19 +714,16 @@ def plant_detail(plant_uid: str) -> dict:
         out["missing"].append("daily kWh")
         print(f"[monitor] {plant_uid} daily: {e}", flush=True)
 
-    # Expected = each inverter's normal day x how the whole fleet did that day.
-    # Only when every inverter has a normal, or the line would read too low.
-    weather: dict[dt.date, float] = {}
-    normals = [_num(i.get("normal_kwh")) for i in inverters.values()]
-    if normals and all(normals):
-        try:
-            for r in _rows("select day::text as day, weather::float8 as weather "
-                           "from saj_fleet_day where day >= $1::date and day <= $2::date", span):
-                weather[_day(r["day"])] = _num(r["weather"])
-        except Exception:  # noqa: BLE001
-            out["missing"].append("expected kWh")
+    # Expected kWh was saved with each inverter's health result. Add it up only
+    # when every inverter has one for that day, or the line would read too low.
+    series = []
+    for i in inverters.values():
+        until, values = _day(i.pop("health_as_of", None)), str(i.pop("expected", None) or "").split(",")
+        series.append({until - dt.timedelta(days=len(values) - 1 - n): _num(v)
+                       for n, v in enumerate(values)} if until else {})
     out["daily"] = [{"day": str(d), "kwh": round(made[d], 2) if d in made else None,
-                     "expected": round(sum(normals) * weather[d], 2) if weather.get(d) else None}
+                     "expected": round(sum(s[d] for s in series), 2)
+                     if series and all(s.get(d) for s in series) else None}
                     for d in days]
 
     try:
@@ -704,11 +771,10 @@ SCORE_LABELS = (
 
 HEALTH_LABELS = (
     ("STOPPED", f"Stopped: no output for the last {health.STOPPED_DAYS} days"),
-    ("DROPPED", f"Dropped: {health.DROP:.0%} or more below its own normal for "
-                f"{health.CONFIRM_DAYS} days"),
+    ("DROPPED", f"Dropped: well below its own normal over {health.CONFIRM_DAYS} days"),
     ("STRING_DOWN", "String down: one PV input fell to half its usual share or less"),
-    ("POSSIBLE_DROP", f"Possible drop: {health.DROP:.0%} or more below normal for "
-                      f"{health.RECENT_DAYS} days, not confirmed yet"),
+    ("POSSIBLE_DROP", f"Possible drop: well below normal over {health.RECENT_DAYS} days, "
+                      "not confirmed yet"),
     ("INTERMITTENT", f"Intermittent: no output on {health.GAP_DAYS} or more of the last "
                      f"{health.RECENT_DAYS} days"),
     ("HEALTHY", "Healthy: within its own normal range"),
