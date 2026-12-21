@@ -115,6 +115,14 @@ catalog totals, new plant/customer links, new customer/device mappings, and plan
 that still need review. If synchronization fails, history copying does not start.
 This automatic path requires the deployed service to use a direct `DATABASE_URL`.
 
+The nightly fleet sync does this too (`auto_link.py`), before it reads any device,
+so a new device gets its readings the same night. It also links plants whose name
+matches once the site/installer suffix is cut, e.g. `JClands capital SDN BHD
+(Restaurant) - SELCO` to `JCLANDS CAPITAL SDN.BHD.`, recorded as `name_core`. Only
+a single matching customer is linked; the rest are counted under
+`linking.needs_review` in `/sync/status`. If linking fails, `linking.ok` is false
+with the error and the readings sync continues.
+
 For a standalone review, dry-run remains the default:
 
 ```bash
@@ -130,6 +138,23 @@ python sync_customer_plants.py --apply
 
 `--apply` requires `DATABASE_URL`; write mode deliberately refuses the HTTP proxy.
 Use the same `SAJ_USER`, `SAJ_PASS`, and `DATABASE_URL` as the deployed service.
+
+## Plant monitoring
+
+`monitor.py` scores every plant after each nightly sync (and on startup) and saves
+the result, so a monitoring app reads two of our own tables and nothing else:
+`saj_plant_size` (kWp, from the paid invoice's panel quantity x wattage) and
+`saj_plant_performance` (one row per plant).
+
+- sun peak hours = day's kWh / kWp; score = best day of the last 30 days / 3.3
+- `PROBLEM`: no data or 0 kWh for 3 days, counted back from the last day the fleet
+  as a whole reported, so a sync outage does not flag everyone
+- `LOW`: score below 0.95; otherwise `OK`
+- not scored, with the reason: `NOT_ENOUGH_DATA` (14 days or fewer), `NOT_LINKED`,
+  `NO_SYSTEM_SIZE`
+
+`GET /monitor/plants[?status=LOW]` returns the saved rows, worst first.
+`POST /monitor/refresh` recalculates now. Both need the trigger token.
 
 ## Fast sync — one named customer or plant
 

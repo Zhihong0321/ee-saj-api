@@ -48,6 +48,8 @@ import backfill
 import fast_sync
 import retention
 import accounts
+import auto_link
+import monitor
 import portal_daily
 import sync_new_customer
 from backfill_page import PAGE as BACKFILL_PAGE
@@ -421,6 +423,7 @@ _sync_lock = threading.Lock()
 _sync_state = {
     "running": False, "started_at": None, "finished_at": None,
     "total": 0, "done": 0, "ok": 0, "err": 0, "rows": 0, "last_error": None,
+    "linking": None, "monitor": None,
 }
 
 
@@ -429,6 +432,9 @@ def _sync_all_worker(days: int, limit: int | None):
     jitter = float(os.environ.get("SAJ_REQ_JITTER", "0.3"))
     try:
         client = _get_client()
+        # First, so a device found tonight is swept tonight. Never raises: a
+        # failure shows as `linking.ok = false` and the readings still sync.
+        _sync_state["linking"] = auto_link.run(client, _lock)
         r = pg.run("select device_sn from saj_device order by device_sn")
         sns = [row["device_sn"] for row in r.get("rows", [])]
         if not sns:
@@ -451,6 +457,8 @@ def _sync_all_worker(days: int, limit: int | None):
             time.sleep(interval + random.uniform(0, jitter))
         print(f"[sync-all] DONE ok={_sync_state['ok']} err={_sync_state['err']} "
               f"rows={_sync_state['rows']}", flush=True)
+        # Score every plant on the readings just pulled. Never raises.
+        _sync_state["monitor"] = monitor.refresh()
         # Nightly housekeeping: roll the day up and drop 5-min rows that have
         # aged out of the capture policy, so the table stops growing forever.
         try:
@@ -479,6 +487,9 @@ def sync_all(
     Meant to be called once nightly by an external cron (no Railway Cron
     service needed). Refuses to start a second sweep while one is running.
 
+    Starts by finding new SAJ plants/devices and linking the clear matches to
+    customers (see `auto_link`); `linking` in /sync/status holds the outcome.
+
     Pulls today plus the last couple of completed MYT days in full every run.
     Today is still accumulating when we pull it, so its last hour only lands once
     a later pull sees it — re-fetching the recent completed days guarantees each
@@ -491,7 +502,7 @@ def sync_all(
             return {"status": "already_running", **_sync_state}
         _sync_state.update(running=True, started_at=dt.datetime.utcnow().isoformat() + "Z",
                            finished_at=None, total=0, done=0, ok=0, err=0, rows=0,
-                           last_error=None)
+                           last_error=None, linking=None, monitor=None)
         threading.Thread(target=_sync_all_worker, args=(days, limit), daemon=True).start()
     return {"status": "started", **_sync_state}
 
@@ -804,6 +815,30 @@ def maintenance_retention_status():
         return {**_ret_state, "stats_error": str(e)}
 
 
+# ---- monitoring: saved size, score and status per plant -------------------
+@app.get("/monitor/plants")
+def monitor_plants(
+    status: str | None = Query(None, description="PROBLEM | LOW | OK | NO_SYSTEM_SIZE | "
+                                                 "NOT_LINKED | NOT_ENOUGH_DATA"),
+    token: str | None = Query(None),
+    x_trigger_token: str | None = Header(None),
+):
+    """Every plant's saved monitoring result, worst first. No SAJ call."""
+    _check_auth(token or x_trigger_token)
+    try:
+        return monitor.report(status)
+    except Exception as e:  # noqa: BLE001
+        raise HTTPException(500, str(e))
+
+
+@app.post("/monitor/refresh")
+def monitor_refresh(token: str | None = Query(None),
+                    x_trigger_token: str | None = Header(None)):
+    """Recalculate sizes and scores now from stored data. No SAJ call."""
+    _check_auth(token or x_trigger_token)
+    return monitor.refresh()
+
+
 # ---- ops agent (PROTOTYPE) ------------------------------------------------
 # Natural-language questions about the fleet, answered by a Claude Agent SDK
 # agent whose only tool is a read-only SELECT against the saj_* tables.
@@ -883,6 +918,13 @@ def _seed_accounts():
             print(f"[accounts] seeded {n} account(s) from env vars", flush=True)
     except Exception as e:  # noqa: BLE001 — never block startup over seeding
         print(f"[accounts] seed skipped: {e}", flush=True)
+
+
+@app.on_event("startup")
+def _refresh_monitor():
+    """Score on boot too: a redeploy mid-sweep would otherwise skip that night's.
+    In the background, so it cannot hold up startup."""
+    threading.Thread(target=monitor.refresh, daemon=True).start()
 
 
 @app.on_event("startup")

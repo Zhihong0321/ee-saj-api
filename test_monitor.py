@@ -1,0 +1,126 @@
+import datetime as dt
+import unittest
+from unittest.mock import patch
+
+import monitor
+
+AS_OF = dt.date(2026, 12, 20)
+PLANT = {"customer_id": "C1"}
+SIZE = {"kwp": 7.44}
+
+
+def days(kwh, count=5, end=AS_OF):
+    return {end - dt.timedelta(days=i): kwh for i in range(count)}
+
+
+def score(daily, plant=PLANT, size=SIZE, total=100):
+    return monitor.score_plant(plant, size, total, daily, AS_OF)
+
+
+def invoice(**kw):
+    return {"invoice_id": 1, "invoice_qty": 12, "invoice_watt": 620, "package_qty": None,
+            "package_watt": None, "paid_amount": "100", "total_amount": "100", **kw}
+
+
+class ScoreTests(unittest.TestCase):
+    def test_agreed_example_is_low(self):
+        s = score(days(20))
+        self.assertEqual((s["status"], s["best_sunpeak"], s["score"]), ("LOW", 2.688, 0.8146))
+
+    def test_threshold_uses_the_best_day(self):
+        size = {"kwp": 10}
+        self.assertEqual(score(days(31.35), size=size)["status"], "OK")
+        self.assertEqual(score(days(31.34), size=size)["status"], "LOW")
+        self.assertEqual(score({**days(5), AS_OF: 40}, size=size)["status"], "OK")
+
+    def test_best_day_older_than_the_window_does_not_count(self):
+        old = {AS_OF - dt.timedelta(days=30): 99}
+        self.assertEqual(score({**days(20), **old})["best_day_kwh"], 20)
+
+    def test_three_dead_days_is_a_problem_two_is_not(self):
+        self.assertEqual(score(days(30, end=AS_OF - dt.timedelta(days=3)))["status"], "PROBLEM")
+        self.assertEqual(score(days(30, end=AS_OF - dt.timedelta(days=2)))["status"], "OK")
+        self.assertEqual(score({**days(0, 3), **days(30, end=AS_OF - dt.timedelta(days=3))})["status"],
+                         "PROBLEM")
+
+    def test_more_than_14_days_are_needed(self):
+        self.assertEqual(score(days(20), total=14)["status"], "NOT_ENOUGH_DATA")
+        self.assertEqual(score(days(20), total=15)["status"], "LOW")
+
+    def test_unscorable_plants_say_why(self):
+        self.assertEqual(score(days(20), plant={"customer_id": None}, size={})["status"], "NOT_LINKED")
+        s = score(days(20), size={"kwp": None, "reason": "no invoice"})
+        self.assertEqual((s["status"], s["note"]), ("NO_SYSTEM_SIZE", "no invoice"))
+
+    def test_impossible_output_is_labelled_not_hidden(self):
+        s = score(days(80))
+        self.assertEqual(s["status"], "OK")
+        self.assertIn("unconfirmed", s["note"])
+
+    def test_sync_outage_does_not_move_the_fleet_day(self):
+        fleet = {**days(1000, 10, dt.date(2026, 12, 15)), dt.date(2026, 12, 18): 3}
+        self.assertEqual(monitor.fleet_as_of(fleet, dt.date(2026, 12, 21)), dt.date(2026, 12, 15))
+        self.assertIsNone(monitor.fleet_as_of({}, AS_OF))
+
+
+class SizeTests(unittest.TestCase):
+    def test_quantity_times_wattage(self):
+        self.assertEqual(monitor.pick_size([invoice()], 1)["kwp"], 7.44)
+
+    def test_package_fills_gaps_and_an_inverter_is_not_a_panel(self):
+        gap = {"invoice_qty": None, "invoice_watt": "NaN", "package_qty": 10}
+        self.assertEqual(monitor.pick_size([invoice(**gap, package_watt=590)], 1)["kwp"], 5.9)
+        self.assertIn("reason", monitor.pick_size([invoice(**gap, package_watt=7000)], 1))
+
+    def test_fully_paid_invoice_beats_a_deposit(self):
+        got = monitor.pick_size([invoice(paid_amount=5, invoice_qty=30), invoice()], 1)
+        self.assertEqual(got["panel_qty"], 12)
+
+    def test_unclear_sizes_give_a_reason(self):
+        for invoices, plants in (([], 1), ([invoice(), invoice()], 1), ([invoice()], 2)):
+            self.assertTrue(monitor.pick_size(invoices, plants)["reason"])
+
+    def _refresh(self, invoices, saved):
+        def rows(sql, params=None):
+            if "from invoice" in sql:
+                return invoices
+            if "saj_plant_size" in sql:
+                return saved
+            return [{"plant_uid": "P1", "customer_id": "C1"}]
+        with (patch.object(monitor, "_rows", side_effect=rows),
+              patch.object(monitor.pg, "upsert") as upsert):
+            monitor.refresh_sizes("now")
+        return upsert.call_args.args[2]
+
+    def test_saved_size_survives_a_missing_invoice(self):
+        self.assertEqual(self._refresh([], [{"plant_uid": "P1", "customer_id": "C1", "kwp": 7}]), [])
+        relinked = self._refresh([], [{"plant_uid": "P1", "customer_id": "C2", "kwp": 7}])
+        self.assertIsNone(relinked[0][2])
+
+
+class RefreshTests(unittest.TestCase):
+    def test_size_failure_still_scores_every_plant(self):
+        with (patch.object(monitor, "ensure_schema"),
+              patch.object(monitor, "refresh_sizes", side_effect=RuntimeError("no invoice table")),
+              patch.object(monitor, "compute", return_value=[("P1",), ("P2",)]),
+              patch.object(monitor.pg, "upsert", side_effect=lambda t, c, rows, *a: len(rows))):
+            out = monitor.refresh()
+        self.assertFalse(out["ok"])
+        self.assertEqual(out["plants_scored"], 2)
+
+    def test_database_down_is_reported_not_raised(self):
+        with patch.object(monitor.pg, "run", return_value={"error": "x"}):
+            out = monitor.refresh()
+        self.assertEqual(len(out["errors"]), 2)
+
+    def test_report_counts_everything_and_filters(self):
+        rows = [{"status": s, "score": n, "plant_uid": str(n)}
+                for n, s in enumerate(["OK", "LOW", "PROBLEM", "LOW"])]
+        with patch.object(monitor, "_rows", return_value=rows):
+            full, low = monitor.report(), monitor.report("low")
+        self.assertEqual([r["status"] for r in full["plants"]], ["PROBLEM", "LOW", "LOW", "OK"])
+        self.assertEqual((low["count"], low["counts"]["OK"]), (2, 1))
+
+
+if __name__ == "__main__":
+    unittest.main()

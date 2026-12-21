@@ -35,6 +35,7 @@ import pg
 import fetcher
 import fast_sync
 import accounts
+import auto_link
 from saj_api import SajClient
 
 
@@ -93,6 +94,7 @@ def main():
             raise SystemExit(f"[fast] not found: {e}")
         return 1 if summary["err"] else 0
 
+    auto_link.run(client)  # never raises — readings sync either way
     sns = _device_sns(client)
     if args.limit:
         sns = sns[:args.limit]
